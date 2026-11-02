@@ -1,46 +1,56 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
  
 const RECORD_INTERVAL_MS = 20000; // UC-1: record every 20 seconds
  
+function formatTime(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+ 
 export default function App() {
-  const [status, setStatus] = useState('Not started'); // Not started | In progress | Completed
+  const [screen, setScreen] = useState('home'); // home | active
   const [records, setRecords] = useState([]);
-  const timerRef = useRef(null);
+  const [lastTrips, setLastTrips] = useState([]);
+  const [elapsed, setElapsed] = useState(0);
+  const recordTimer = useRef(null);
+  const clockTimer = useRef(null);
   const accelRef = useRef({ x: 0, y: 0, z: 0 });
-  const accelSubRef = useRef(null);
+  const accelSub = useRef(null);
+  const startedAt = useRef(null);
  
   useEffect(() => () => stopRecording(), []);
  
   async function recordOnce() {
     const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
     const a = accelRef.current;
-    const accel = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
     setRecords((prev) => [
       {
         time: new Date().toLocaleTimeString(),
-        lat: pos.coords.latitude.toFixed(5),
-        lng: pos.coords.longitude.toFixed(5),
-        speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6).toFixed(1), // km/h
-        accel: accel.toFixed(2), // g
+        // rounded to 2 decimals (~1 km) so screenshots do not show an exact location
+        lat: pos.coords.latitude.toFixed(2),
+        lng: pos.coords.longitude.toFixed(2),
+        speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6).toFixed(1),
+        accel: Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z).toFixed(2),
       },
       ...prev,
     ]);
   }
  
   function stopRecording() {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-    if (accelSubRef.current) accelSubRef.current.remove();
-    accelSubRef.current = null;
+    if (recordTimer.current) clearInterval(recordTimer.current);
+    if (clockTimer.current) clearInterval(clockTimer.current);
+    if (accelSub.current) accelSub.current.remove();
+    recordTimer.current = clockTimer.current = accelSub.current = null;
   }
  
   // UC-2 Start Trip
   async function startTrip() {
-    const { status: perm } = await Location.requestForegroundPermissionsAsync();
-    if (perm !== 'granted') {
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== 'granted') {
       Alert.alert(
         'Location permission needed',
         'Please allow location access in your phone settings to start a trip.',
@@ -49,54 +59,103 @@ export default function App() {
       return; // trip is not started
     }
     setRecords([]);
-    setStatus('In progress');
+    setElapsed(0);
+    startedAt.current = new Date();
+    setScreen('active'); // status: In progress
     Accelerometer.setUpdateInterval(1000);
-    accelSubRef.current = Accelerometer.addListener((data) => (accelRef.current = data));
+    accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
+    clockTimer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
     await recordOnce();
-    timerRef.current = setInterval(recordOnce, RECORD_INTERVAL_MS);
+    recordTimer.current = setInterval(recordOnce, RECORD_INTERVAL_MS);
   }
  
   // UC-3 End Trip
-  function endTrip() {
+  function stopTrip() {
     stopRecording();
-    setStatus('Completed');
+    setLastTrips((prev) => [
+      { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: 'Completed' },
+      ...prev,
+    ]);
+    setScreen('home');
     Alert.alert('Trip ended', 'The trip is saved.');
   }
  
-  const inProgress = status === 'In progress';
+  if (screen === 'active') {
+    const latest = records[0];
+    return (
+      <View style={styles.screen}>
+        <Text style={styles.status}>Trip status: In progress</Text>
+        <View style={[styles.box, styles.map]}>
+          <Text style={styles.boxLabel}>Live Map</Text>
+          {latest && <Text style={styles.boxSmall}>GPS {latest.lat}, {latest.lng}</Text>}
+        </View>
+        <View style={styles.row}>
+          <View style={[styles.box, styles.tile]}>
+            <Text style={styles.boxSmall}>Speed</Text>
+            <Text style={styles.tileValue}>{latest ? latest.speed : '0.0'} km/h</Text>
+          </View>
+          <View style={[styles.box, styles.tile]}>
+            <Text style={styles.boxSmall}>Time</Text>
+            <Text style={styles.tileValue}>{formatTime(elapsed)}</Text>
+          </View>
+        </View>
+        <Text style={styles.section}>Details ({records.length} records)</Text>
+        <ScrollView style={{ flex: 1 }}>
+          {records.map((r, i) => (
+            <Text key={i} style={styles.detail}>
+              {r.time}  ·  {r.speed} km/h  ·  {r.accel} g
+            </Text>
+          ))}
+        </ScrollView>
+        <Pressable style={styles.primary} onPress={stopTrip}>
+          <Text style={styles.primaryText}>Stop Trip</Text>
+        </Pressable>
+      </View>
+    );
+  }
  
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Driver Safety App</Text>
-      <Text style={styles.label}>Trip status</Text>
-      <Text style={[styles.status, inProgress && styles.statusActive]}>{status}</Text>
- 
-      <Pressable
-        style={[styles.button, inProgress ? styles.endButton : styles.startButton]}
-        onPress={inProgress ? endTrip : startTrip}
-      >
-        <Text style={styles.buttonText}>{inProgress ? 'End Trip' : 'Start Trip'}</Text>
+    <View style={styles.screen}>
+      <Text style={styles.hello}>Hello, Driver</Text>
+      <View style={[styles.box, styles.score]}>
+        <Text style={styles.boxSmall}>Driver Score</Text>
+        <Text style={styles.tileValue}>--</Text>
+      </View>
+      <View style={[styles.box, styles.vehicle]}>
+        <Text style={styles.boxSmall}>Vehicle: not linked</Text>
+      </View>
+      <Pressable style={styles.primary} onPress={startTrip}>
+        <Text style={styles.primaryText}>Start Trip</Text>
       </Pressable>
- 
-      <Text style={styles.label}>Recorded data ({records.length})</Text>
-      {records.slice(0, 5).map((r, i) => (
-        <Text key={i} style={styles.record}>
-          {r.time}  |  {r.lat}, {r.lng}  |  {r.speed} km/h  |  {r.accel} g
-        </Text>
+      <Text style={styles.section}>Last Trips</Text>
+      {lastTrips.length === 0 && <Text style={styles.detail}>No trips yet</Text>}
+      {lastTrips.map((t, i) => (
+        <View key={i} style={styles.tripRow}>
+          <Text style={styles.detail}>{t.date}</Text>
+          <Text style={styles.detail}>{t.duration} · {t.status}</Text>
+        </View>
       ))}
     </View>
   );
 }
  
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff', alignItems: 'center', paddingTop: 80, paddingHorizontal: 16 },
-  title: { fontSize: 26, fontWeight: 'bold', color: '#1E2761', marginBottom: 32 },
-  label: { fontSize: 14, color: '#666', marginTop: 16 },
-  status: { fontSize: 28, fontWeight: '600', marginVertical: 8, color: '#333' },
-  statusActive: { color: '#2E7D32' },
-  button: { width: 220, paddingVertical: 20, borderRadius: 40, alignItems: 'center', marginVertical: 24 },
-  startButton: { backgroundColor: '#1E2761' },
-  endButton: { backgroundColor: '#C62828' },
-  buttonText: { color: '#fff', fontSize: 22, fontWeight: 'bold' },
-  record: { fontSize: 12, color: '#333', marginTop: 4 },
+  screen: { flex: 1, backgroundColor: '#fff', paddingTop: 64, paddingHorizontal: 20, paddingBottom: 32 },
+  hello: { fontSize: 24, fontWeight: '600', color: '#111', marginBottom: 16 },
+  status: { fontSize: 14, color: '#2E7D32', fontWeight: '600', marginBottom: 12 },
+  box: { backgroundColor: '#E5E7EB', borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  score: { height: 140, marginBottom: 14 },
+  vehicle: { height: 50, alignItems: 'flex-start', paddingHorizontal: 14, marginBottom: 14 },
+  map: { height: 220, marginBottom: 12 },
+  row: { flexDirection: 'row', gap: 12, marginBottom: 16 },
+  tile: { flex: 1, height: 80 },
+  boxLabel: { fontSize: 14, color: '#374151' },
+  boxSmall: { fontSize: 13, color: '#374151' },
+  tileValue: { fontSize: 22, fontWeight: '700', color: '#111', marginTop: 4 },
+  primary: { backgroundColor: '#111', borderRadius: 6, paddingVertical: 16, alignItems: 'center', marginVertical: 12 },
+  primaryText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  section: { fontSize: 15, fontWeight: '600', color: '#111', marginTop: 8, marginBottom: 8 },
+  detail: { fontSize: 13, color: '#374151', marginBottom: 6 },
+  tripRow: { borderWidth: 1, borderColor: '#111', borderRadius: 6, padding: 12, marginBottom: 8 },
 });
+ 
