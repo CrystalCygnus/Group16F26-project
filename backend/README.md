@@ -1,40 +1,38 @@
-# 车辆关联后端：MySQL 开发配置
+# Vehicle Linking Backend: MySQL Development Setup
 
-此版本使用 MySQL 持久化关联，但身份认证和授权尚未实现。
-客户端仍能指定 driverId，只适用于本地开发，不代表 User Story #28 完成。
+This version persists links in MySQL, but authentication and authorization are unfinished.
+Clients can still supply driverId. This is for local development only and does not complete User Story #28.
 
-## 1. 配置专用应用账号（手动操作）
+## 1. Configure a Dedicated Application Account (Manual Steps)
 
-先在 Workbench 以管理员连接确认数据库为 driver_monitoring_dev，三张表使用
-InnoDB。打开 ../database/app-user.sql 阅读后，单独执行 CREATE USER。
-它会在本机结果中显示随机生成的密码；不要发送到聊天或提交到 Git。
-若账号已存在，停止并检查权限，不要覆盖账号。
-再分别执行 GRANT，最后执行 SHOW GRANTS 验证。
-脚本只授予此接口所需的列权限；UPDATE(user_id) 用于 FOR UPDATE 锁定读取，
-接口不会修改 users。应用不能读取 password_hash、删除数据、修改表或授权。
+Connect as an administrator in Workbench and confirm that driver_monitoring_dev uses InnoDB for all three tables.
+Review ../database/app-user.sql and run CREATE USER separately. Its result displays a randomly generated password locally.
+Do not share the password in chat or commit it to Git. If the account already exists, stop and inspect its privileges instead of overwriting it.
+Run each GRANT separately, then verify with SHOW GRANTS. Only the required column privileges are granted.
+UPDATE(user_id) is needed for FOR UPDATE locking reads; the API does not update users.
+The application cannot read password_hash, delete data, alter tables, or grant privileges.
 
-## 2. 配置本地环境
+## 2. Configure the Local Environment
 
-backend/.env 已被 .gitignore 忽略。若文件不存在，可复制 .env.example 为 .env。
-仅在本机编辑器中把 DB_PASSWORD 填成上述专用账号密码；包含 # 等符号时使用
-双引号包围整个密码。不要使用 root，不要修改 DB_NAME 为旧数据库名。
-不需要重新运行 schema.sql 或 seed.sql，也不需要清空已有记录。
+backend/.env is ignored by .gitignore. If missing, copy .env.example to .env.
+Enter the dedicated account password as DB_PASSWORD only in your local editor. Use double quotes around passwords containing characters such as #.
+Do not use root or change DB_NAME to the old database name. You do not need to rerun schema.sql or seed.sql or clear existing records.
 
-DB_HOST=127.0.0.1 对应本地 TCP 连接；账号授权限定 localhost。
-若出现账号主机不匹配，应由管理员核对实际匹配账号，不要扩大为 '%'。
+DB_HOST=127.0.0.1 uses local TCP; the account is restricted to localhost.
+If host matching fails, ask an administrator to check the matched account instead of broadening it to '%'.
 
-## 3. 启动与测试
+## 3. Start and Test the Server
 
-在 backend 目录运行 npm start。修改 .env 后需要重新启动服务。
-另一个 PowerShell 窗口先执行：
+Run npm start from backend. Restart the server after changing .env.
+In another PowerShell window, run:
 
 ```powershell
 Invoke-RestMethod http://localhost:3000/api/health
 ```
 
-此接口只检查 HTTP 服务，返回 ok 不代表 MySQL 已连接。
+This endpoint checks only HTTP availability. An ok response does not confirm a MySQL connection.
 
-先在 Workbench 查询真实测试 ID：
+First query the actual test IDs in Workbench:
 
 ```sql
 SELECT user_id, role FROM driver_monitoring_dev.users
@@ -43,7 +41,7 @@ SELECT vehicle_id FROM driver_monitoring_dev.vehicles
 WHERE plate_number = 'DEMO-0028';
 ```
 
-将下面的 1 和 10 替换为查询结果。POST 会新增真实测试关联：
+Replace 1 and 10 below with the returned IDs. This POST inserts a real test association:
 
 ```powershell
 $body = @{ driverId = 1; vehicleId = 10 } | ConvertTo-Json
@@ -63,14 +61,14 @@ try {
 }
 ```
 
-第一次尚无有效关联时返回 201，包含 linkId、driverId、vehicleId 和 active。
-再次运行相同请求应返回 409；如果之前已经存在有效关联，第一次也会是 409。
-不修改或删除旧记录以强求 201。
-无效 ID 格式返回 400，司机或车辆不存在返回 404，用户角色不是精确的 Driver
-返回 422，数据库配置/连接/查询失败返回 503。503 时先检查服务、配置和权限，
-不要连续重试；连接在 COMMIT 附近中断时，写入结果可能不确定，应先 SELECT 核对。
+If no active link exists, the first request returns 201 with linkId, driverId, vehicleId, and active.
+Repeating the request returns 409; if a link already exists, the first request also returns 409.
+Do not modify or delete existing records merely to obtain 201.
+Invalid ID formats return 400; missing drivers or vehicles return 404; a role other than exactly Driver returns 422.
+Database configuration, connection, or query failures return 503. Check the service, configuration, and privileges before retrying.
+If a connection fails near COMMIT, the write outcome may be uncertain; verify records with SELECT first.
 
-在管理员 Workbench 连接验证（替换下面的两个 ID）：
+Verify with an administrator connection in Workbench (replace both IDs below):
 
 ```sql
 SELECT link_id, driver_id, vehicle_id, linked_at, unlinked_at
@@ -82,23 +80,23 @@ FROM driver_monitoring_dev.drivervehicles
 WHERE driver_id = 1 AND vehicle_id = 10 AND unlinked_at IS NULL;
 ```
 
-成功后 active_count 应为 1。重启 Node 服务后重复 POST 应仍返回 409，
-这可验证数据保存在 MySQL 中。若已有重复数据，不自动清理，应先调查。
+After success, active_count should be 1. Restart Node and repeat the POST; it should still return 409,
+confirming MySQL persistence. Investigate existing duplicates rather than automatically deleting them.
 
-## 4. 实现原理和验证范围
+## 4. Implementation and Verification Scope
 
-db.js 通过 dotenv 加载自身目录的 .env，按需创建 mysql2/promise 连接池。
-server.js 保留 HTTP 校验与状态码；vehicle-links.js 负责数据库事务。
-每个事务使用同一个连接，先锁 users 的司机行，再检查车辆和有效关联。
-同一司机的请求会依次获得锁，后一个请求看到前一个已提交的关联并返回 409。
-execute(sql, params) 的 ? 占位符将 ID 与 SQL 分开传递。
-成功才 commit；错误 rollback；最后 release 归还连接。
+db.js uses dotenv to load .env from its own directory and creates a mysql2/promise pool on demand.
+server.js handles HTTP validation and status codes; vehicle-links.js handles transactions.
+Each transaction uses one connection, locks the driver row in users first, then checks the vehicle and active links.
+Requests for the same driver acquire the lock in sequence; a later duplicate sees the committed link and returns 409.
+The ? placeholders in execute(sql, params) keep IDs separate from SQL text.
+Commit on success, roll back on errors, and finally release the connection to the pool.
 
-该防重复策略要求所有写入者遵循先锁司机的顺序，并依赖 InnoDB。
-现有表没有有效关联唯一约束，绕过 API 的直接 SQL 写入不受此策略保护。
-没有迁移或改变现有表。未来如增加其他写入入口，应统一锁定规则或另行设计
-数据库唯一约束迁移。
+This duplicate-prevention strategy requires InnoDB and every writer to lock the driver first.
+The existing table has no active-link unique constraint, so direct SQL writes that bypass the API are not protected.
+No existing tables have been migrated or altered. Future write paths must follow the same locking rules
+or use a separately designed migration that adds an appropriate unique constraint.
 
-运行 `node --test vehicle-links.test.js` 可执行不连接 MySQL 的自动测试。
-模拟测试覆盖业务分支、提交/回滚和 HTTP 健康检查；真实数据库连接、账号权限、
-并发重复请求及重启后的持久化必须在配置本机账号后验证。
+Run `node --test vehicle-links.test.js` for automated tests without connecting to MySQL.
+Mock tests cover business branches, commit/rollback behavior, and HTTP health checks. Real connectivity, privileges,
+concurrent duplicate requests, and persistence after restart must be verified after configuring the local account.
