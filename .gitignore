@@ -1,0 +1,3 @@
+# Local Docker configuration and password files
+/.env.docker
+/.docker/
