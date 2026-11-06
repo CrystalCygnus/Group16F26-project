@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
+import { finishCurrentTrip, loadCurrentTrip, saveCurrentTrip } from './tripStorage';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
+const SAVE_EVERY_N_SAMPLES = 5; // write the trip to the phone's storage every 5 seconds
  
 function formatTime(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -23,8 +25,36 @@ export default function App() {
   const startedAt = useRef(null);
   const posRef = useRef(null); // latest GPS position from watchPositionAsync
   const posSub = useRef(null);
+  const samplesRef = useRef([]); // all samples of the current trip, oldest first
+  const lastSave = useRef(Promise.resolve()); // the most recent write to storage
  
-  useEffect(() => () => stopRecording(), []);
+  useEffect(() => {
+    recoverInterruptedTrip();
+    return () => stopRecording();
+  }, []);
+
+  // If the app was closed during a trip, keep the samples that were already saved.
+  async function recoverInterruptedTrip() {
+    try {
+      const trip = await loadCurrentTrip();
+      if (!trip) return;
+      await finishCurrentTrip({ ...trip, endedAt: null, interrupted: true });
+      Alert.alert(
+        'Unfinished trip found',
+        `A trip was interrupted. ${trip.samples.length} records were kept on this phone.`
+      );
+    } catch (e) {
+      console.warn('Could not recover the last trip', e);
+    }
+  }
+
+  function persistTrip() {
+    const trip = { startedAt: startedAt.current.toISOString(), samples: [...samplesRef.current] };
+    // Chain the writes so they finish in order.
+    lastSave.current = lastSave.current
+      .then(() => saveCurrentTrip(trip))
+      .catch((e) => console.warn('Could not save trip data on the phone', e));
+  }
  
   // Takes one sample from the latest GPS position and accelerometer reading.
   // A timer calls it once per second, so samples stay evenly spaced even if a GPS fix is slow.
@@ -32,17 +62,17 @@ export default function App() {
     const pos = posRef.current;
     if (!pos) return; // no GPS fix yet
     const a = accelRef.current;
-    setRecords((prev) => [
-      {
+    const sample = {
         // Stored at full precision so the route can be drawn and the trip scored later.
         timestamp: new Date().toISOString(),
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
         speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6), // km/h
         accel: Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z), // g
-      },
-      ...prev,
-    ]);
+    };
+    samplesRef.current.push(sample);
+    setRecords((prev) => [sample, ...prev]);
+    if (samplesRef.current.length % SAVE_EVERY_N_SAMPLES === 0) persistTrip();
   }
  
   function stopRecording() {
@@ -67,7 +97,9 @@ export default function App() {
     }
     setRecords([]);
     setElapsed(0);
+    samplesRef.current = [];
     startedAt.current = new Date();
+    persistTrip();
     setScreen('active'); // status: In progress
     Accelerometer.setUpdateInterval(1000);
     accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
@@ -81,8 +113,19 @@ export default function App() {
   }
  
   // UC-3 End Trip
-  function stopTrip() {
+  async function stopTrip() {
     stopRecording();
+    try {
+      await lastSave.current; // let any write still running finish first
+      // Keep the finished trip on the phone until it can be uploaded (US-11 / US-12).
+      await finishCurrentTrip({
+        startedAt: startedAt.current.toISOString(),
+        endedAt: new Date().toISOString(),
+        samples: samplesRef.current,
+      });
+    } catch (e) {
+      console.warn('Could not save trip data on the phone', e);
+    }
     setLastTrips((prev) => [
       { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: 'Completed' },
       ...prev,
