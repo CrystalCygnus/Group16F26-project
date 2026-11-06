@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
  
@@ -15,6 +15,7 @@ function formatTime(sec) {
 export default function App() {
   const [screen, setScreen] = useState('home'); // home | consent | active
   const [consentGiven, setConsentGiven] = useState(false); // UC-12: Driver allowed data collection
+  const [locationDenied, setLocationDenied] = useState(false); // phone location permission was refused
   const [records, setRecords] = useState([]);
   const [lastTrips, setLastTrips] = useState([]);
   const [elapsed, setElapsed] = useState(0);
@@ -28,6 +29,17 @@ export default function App() {
   const posSub = useRef(null);
  
   useEffect(() => () => stopRecording(), []);
+
+  // When the Driver comes back from the phone settings, check the permission again
+  // so the warning on the home screen disappears once location is allowed.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', async (state) => {
+      if (state !== 'active') return;
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status === 'granted') setLocationDenied(false);
+    });
+    return () => sub.remove();
+  }, []);
  
   // Takes one sample from the latest GPS position and accelerometer reading.
   // A timer calls it once per second, so samples stay evenly spaced even if a GPS fix is slow.
@@ -87,6 +99,7 @@ export default function App() {
   async function startTrip() {
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') {
+      setLocationDenied(true); // Start Trip stays blocked until location is allowed
       Alert.alert(
         'Location permission needed',
         'Please allow location access in your phone settings to start a trip.',
@@ -94,6 +107,7 @@ export default function App() {
       );
       return; // trip is not started
     }
+    setLocationDenied(false);
     setRecords([]);
     setElapsed(0);
     setGpsLost(false);
@@ -190,6 +204,14 @@ export default function App() {
       <View style={[styles.box, styles.vehicle]}>
         <Text style={styles.boxSmall}>Vehicle: not linked</Text>
       </View>
+      {locationDenied && (
+        <View style={styles.warningBox}>
+          <Text style={styles.warningText}>Location access is off. Allow it in your phone settings to start a trip.</Text>
+          <Pressable onPress={() => Linking.openSettings()}>
+            <Text style={styles.warningLink}>Open Settings</Text>
+          </Pressable>
+        </View>
+      )}
       <Pressable style={styles.primary} onPress={onStartTripPress}>
         <Text style={styles.primaryText}>Start Trip</Text>
       </Pressable>
@@ -221,6 +243,9 @@ const styles = StyleSheet.create({
   tileValue: { fontSize: 22, fontWeight: '700', color: '#111', marginTop: 4 },
   primary: { backgroundColor: '#111', borderRadius: 6, paddingVertical: 16, alignItems: 'center', marginVertical: 12 },
   primaryText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  warningBox: { backgroundColor: '#FEE2E2', borderRadius: 6, padding: 12, marginBottom: 4 },
+  warningText: { fontSize: 14, color: '#B91C1C', marginBottom: 6 },
+  warningLink: { fontSize: 14, color: '#B91C1C', fontWeight: '700', textDecorationLine: 'underline' },
   secondary: { borderWidth: 1, borderColor: '#111', borderRadius: 6, paddingVertical: 16, alignItems: 'center' },
   secondaryText: { color: '#111', fontSize: 16, fontWeight: '700' },
   consentText: { fontSize: 15, color: '#374151', lineHeight: 22, marginBottom: 8 },
