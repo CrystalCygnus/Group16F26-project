@@ -4,6 +4,7 @@ import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
+const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
  
 function formatTime(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -16,6 +17,7 @@ export default function App() {
   const [records, setRecords] = useState([]);
   const [lastTrips, setLastTrips] = useState([]);
   const [elapsed, setElapsed] = useState(0);
+  const [gpsLost, setGpsLost] = useState(false);
   const recordTimer = useRef(null);
   const clockTimer = useRef(null);
   const accelRef = useRef({ x: 0, y: 0, z: 0 });
@@ -30,7 +32,11 @@ export default function App() {
   // A timer calls it once per second, so samples stay evenly spaced even if a GPS fix is slow.
   function recordOnce() {
     const pos = posRef.current;
-    if (!pos) return; // no GPS fix yet
+    // GPS signal lost: no fix yet, or the last fix is too old. Skip this sample and
+    // show a warning; recording resumes by itself when a new fix arrives.
+    const lost = !pos || Date.now() - pos.timestamp > GPS_LOST_AFTER_MS;
+    setGpsLost(lost);
+    if (lost) return;
     const a = accelRef.current;
     setRecords((prev) => [
       {
@@ -67,6 +73,7 @@ export default function App() {
     }
     setRecords([]);
     setElapsed(0);
+    setGpsLost(false);
     startedAt.current = new Date();
     setScreen('active'); // status: In progress
     Accelerometer.setUpdateInterval(1000);
@@ -96,6 +103,9 @@ export default function App() {
     return (
       <View style={styles.screen}>
         <Text style={styles.status}>Trip status: In progress</Text>
+        {gpsLost && (
+          <Text style={styles.warning}>GPS signal lost. Recording will resume when the signal returns.</Text>
+        )}
         <View style={[styles.box, styles.map]}>
           <Text style={styles.boxLabel}>Live Map</Text>
           {/* shown rounded to 2 decimals (~1 km) so screenshots do not show an exact location */}
@@ -155,6 +165,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff', paddingTop: 64, paddingHorizontal: 20, paddingBottom: 32 },
   hello: { fontSize: 24, fontWeight: '600', color: '#111', marginBottom: 16 },
   status: { fontSize: 14, color: '#2E7D32', fontWeight: '600', marginBottom: 12 },
+  warning: { fontSize: 14, color: '#B91C1C', fontWeight: '600', backgroundColor: '#FEE2E2', padding: 10, borderRadius: 6, marginBottom: 12 },
   box: { backgroundColor: '#E5E7EB', borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
   score: { height: 140, marginBottom: 14 },
   vehicle: { height: 50, alignItems: 'flex-start', paddingHorizontal: 14, marginBottom: 14 },
