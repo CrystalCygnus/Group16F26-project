@@ -45,4 +45,59 @@ async function createVehicleLink(pool, driverId, vehicleId) {
   }
 }
 
-module.exports = { createVehicleLink };
+// Keep the check and any trip INSERT on this same connection/transaction.
+// Checking activity first and writing later would race with an unlink request.
+// driverId is caller-supplied in development; this is NOT authentication.
+async function withActiveVehicleLink(pool, driverId, linkId, operation) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    // Match createVehicleLink's lock order: driver first, association second.
+    const [drivers] = await connection.execute(
+      'SELECT user_id, role FROM users WHERE user_id = ? FOR UPDATE', [driverId]
+    );
+    if (!drivers.length) throw apiError(404, 'Driver not found.');
+    if (drivers[0].role !== 'Driver') throw apiError(422, 'User is not a Driver.');
+
+    const [links] = await connection.execute(
+      `SELECT link_id, driver_id, vehicle_id, unlinked_at FROM drivervehicles
+       WHERE link_id = ? AND driver_id = ? FOR UPDATE`, [linkId, driverId]
+    );
+    // Do not reveal whether another driver's association exists.
+    if (!links.length) throw apiError(404, 'Vehicle association not found for this Driver.');
+    if (links[0].unlinked_at !== null) {
+      throw apiError(409, 'Vehicle association is no longer active.');
+    }
+
+    const result = await operation(connection, links[0]);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    try {
+      await connection.rollback();
+    } catch {
+      connection.destroy();
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+async function unlinkVehicle(pool, driverId, linkId) {
+  return withActiveVehicleLink(pool, driverId, linkId, async (connection, link) => {
+    const [result] = await connection.execute(
+      `UPDATE drivervehicles SET unlinked_at = CURRENT_TIMESTAMP
+       WHERE link_id = ? AND driver_id = ? AND unlinked_at IS NULL`,
+      [linkId, driverId]
+    );
+    if (result.affectedRows !== 1) {
+      throw apiError(409, 'Vehicle association is no longer active.');
+    }
+    // Keep the association and its ID: historical trips can still reference it.
+    return { linkId: link.link_id, driverId: link.driver_id,
+      vehicleId: link.vehicle_id, active: false };
+  });
+}
+
+module.exports = { createVehicleLink, unlinkVehicle, withActiveVehicleLink };
