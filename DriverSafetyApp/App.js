@@ -34,12 +34,12 @@ export default function App() {
     const a = accelRef.current;
     setRecords((prev) => [
       {
-        time: new Date().toLocaleTimeString(),
-        // rounded to 2 decimals (~1 km) so screenshots do not show an exact location
-        lat: pos.coords.latitude.toFixed(2),
-        lng: pos.coords.longitude.toFixed(2),
-        speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6).toFixed(1),
-        accel: Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z).toFixed(2),
+        // Stored at full precision so the route can be drawn and the trip scored later.
+        timestamp: new Date().toISOString(),
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6), // km/h
+        accel: Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z), // g
       },
       ...prev,
     ]);
@@ -98,12 +98,13 @@ export default function App() {
         <Text style={styles.status}>Trip status: In progress</Text>
         <View style={[styles.box, styles.map]}>
           <Text style={styles.boxLabel}>Live Map</Text>
-          {latest && <Text style={styles.boxSmall}>GPS {latest.lat}, {latest.lng}</Text>}
+          {/* shown rounded to 2 decimals (~1 km) so screenshots do not show an exact location */}
+          {latest && <Text style={styles.boxSmall}>GPS {latest.lat.toFixed(2)}, {latest.lng.toFixed(2)}</Text>}
         </View>
         <View style={styles.row}>
           <View style={[styles.box, styles.tile]}>
             <Text style={styles.boxSmall}>Speed</Text>
-            <Text style={styles.tileValue}>{latest ? latest.speed : '0.0'} km/h</Text>
+            <Text style={styles.tileValue}>{latest ? latest.speed.toFixed(1) : '0.0'} km/h</Text>
           </View>
           <View style={[styles.box, styles.tile]}>
             <Text style={styles.boxSmall}>Time</Text>
@@ -114,7 +115,7 @@ export default function App() {
         <ScrollView style={{ flex: 1 }}>
           {records.slice(0, 50).map((r, i) => (
             <Text key={i} style={styles.detail}>
-              {r.time}  ·  {r.speed} km/h  ·  {r.accel} g
+              {new Date(r.timestamp).toLocaleTimeString()}  ·  {r.speed.toFixed(1)} km/h  ·  {r.accel.toFixed(2)} g
             </Text>
           ))}
         </ScrollView>
