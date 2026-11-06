@@ -1,7 +1,7 @@
 # AB#63 database initialization contract
 
 This is the SQL execution contract, not the final onboarding README (AB#65).
-All SQL is reviewed and executed manually in MySQL Workbench on MySQL 8.4.
+All SQL is reviewed and executed manually in MySQL Workbench on MySQL 8.0.46 or MySQL 8.4.
 Nothing is executed by Node.js or by these documentation files.
 
 ## Fresh Windows installation only
@@ -21,9 +21,12 @@ Nothing is executed by Node.js or by these documentation files.
 5. Optionally run `seeds/001-local-demo.sql` as administrator, following its
    transaction/error instructions. Expect one fictional Driver, one Parent and
    one Vehicle on a fresh database. Use the returned IDs, never assumed IDs.
-6. Application account creation and the consolidated current-feature/future-auth
-   grants are AB#64. Final onboarding and live API/SMTP validation are AB#65.
-   This schema-only sequence does not by itself provision a working app account.
+6. Follow [permissions/README.md](permissions/README.md): create a missing local
+   account with `permissions/001-create-local-app-user.sql` (lookup and CREATE
+   separately), then run `permissions/002-current-features.sql`. Existing accounts
+   skip creation. Optionally apply `permissions/003-future-auth.sql`.
+7. Verify SHOW GRANTS using a new application connection. Final onboarding and
+   live API/SMTP validation remain AB#65. The application account cannot run seeds.
 
 Configure Workbench to stop script execution on errors. A failed CREATE is a stop
 condition, not permission to continue. DDL can commit independently; wrapping an
@@ -46,11 +49,10 @@ Existing column definitions, primary/foreign keys, index names, unique keys,
 generated expressions, checks and referential actions are preserved.
 
 `app-user.sql`, `034-parent-invitations-permissions.sql` and
-`../backend/unlink-permissions.sql` remain unchanged legacy permission sources.
-Do not execute them as a glob or assume they constitute the new install sequence.
-AB#64 must consolidate them together with the Task #37 grants currently documented
-in `backend/README.md` (`sent_at` read and token/expiry/sent-time updates).
-Existing tested accounts and grants are not changed by AB#63.
+`../backend/unlink-permissions.sql` are superseded, non-executing notices.
+[permissions/README.md](permissions/README.md) is the canonical account/grant
+procedure. Its current-feature script includes the Task #37 grants formerly
+available only in backend/README.md. Do not run both old and new entry points.
 
 Keep credentials exclusively in the developer's ignored local `backend/.env`.
 Do not overwrite an existing environment file. No credentials, working login

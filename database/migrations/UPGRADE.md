@@ -41,8 +41,9 @@ row contents need not be identical between developers.
 - An invitation table is missing: prepare a targeted additive migration containing
   only the missing approved definition after checking the actual user-table name
   and FK type. Do not use the fresh-install scripts as an upgrade shortcut.
-- Permissions differ: hand the grants inventory to AB#64. Do not reset accounts
-  or execute the legacy CREATE USER on an existing account.
+- Permissions differ: follow `../permissions/README.md` and apply the additive
+  `002-current-features.sql`. Optional future auth is separate. Do not reset
+  accounts or run account creation on an existing account.
 
 ## Rules for subsequent incremental migrations
 
