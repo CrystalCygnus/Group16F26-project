@@ -1,6 +1,6 @@
 const express = require('express');
 const { getPool } = require('./db');
-const { createVehicleLink } = require('./vehicle-links');
+const { createVehicleLink, unlinkVehicle } = require('./vehicle-links');
 const { createParentInvitationService, createParentInvitationWorkflow } = require('./parent-invitations');
 const { createParentInvitationRepository } = require('./parent-invitation-repository');
 const { createInvitationEmailService } = require('./parent-invitation-email');
@@ -65,6 +65,32 @@ function createApp({ parentInvitationWorkflow } = {}) {
         return res.status(error.status).json({ error: error.message });
       }
       return res.status(503).json({ error: 'Parent invitations are temporarily unavailable.' });
+    }
+  });
+
+  app.delete('/api/vehicle-links/:linkId', async (req, res) => {
+    const rawLinkId = req.params.linkId;
+    const linkId = Number(rawLinkId);
+    const { driverId } = req.body || {};
+    // IDs in the existing schema are INT UNSIGNED (1..4294967295).
+    // Reject decimals, whitespace, exponents and partially numeric URL values.
+    if (!/^[1-9]\d{0,9}$/.test(rawLinkId) || linkId > 4294967295 ||
+        !Number.isInteger(driverId) || driverId <= 0 || driverId > 4294967295) {
+      return res.status(400).json({
+        error: 'linkId and driverId must be positive integers up to 4294967295.',
+      });
+    }
+
+    try {
+      // DEVELOPMENT ONLY: matches ownership to a supplied ID, not a verified identity.
+      const link = await unlinkVehicle(getPool(), driverId, linkId);
+      return res.json({ message: 'Vehicle unlinked successfully.', link });
+    } catch (error) {
+      if ([404, 409, 422].includes(error.status)) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      console.error('Vehicle unlinking failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Vehicle unlinking is temporarily unavailable.' });
     }
   });
 
