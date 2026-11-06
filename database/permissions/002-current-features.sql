@@ -1,0 +1,36 @@
+-- AB#64: canonical grants for all currently implemented backend queries.
+-- ADMINISTRATOR ONLY. All five AB#63 tables and the account must already exist.
+-- Check exact table names/case and SHOW CREATE TABLE first on existing databases.
+-- Additive and repeatable: no account creation, password reset or privilege revoke.
+-- On errors/disconnects stop, reconnect, inspect SHOW GRANTS before retrying.
+SHOW GRANTS FOR 'vehicle_link_app'@'localhost';
+
+-- vehicle-links.js and parent-invitation-repository.js: driver locks and email lookup.
+-- Retain UPDATE(user_id) for SELECT ... FOR UPDATE compatibility; API does not
+-- modify user_id. Column grants cannot restrict this privilege to locking alone.
+GRANT SELECT (`user_id`, `role`, `email`), UPDATE (`user_id`)
+ON `driver_monitoring_dev`.`users` TO 'vehicle_link_app'@'localhost';
+
+-- Vehicle existence check / FOR SHARE.
+GRANT SELECT (`vehicle_id`)
+ON `driver_monitoring_dev`.`vehicles` TO 'vehicle_link_app'@'localhost';
+
+-- Link, ownership/active checks, unlink and verify-vehicle-link.js.
+GRANT SELECT (`link_id`, `driver_id`, `vehicle_id`, `unlinked_at`),
+      INSERT (`driver_id`, `vehicle_id`), UPDATE (`unlinked_at`)
+ON `driver_monitoring_dev`.`drivervehicles` TO 'vehicle_link_app'@'localhost';
+
+-- Already-linked Parent detection only; acceptance API is not implemented.
+GRANT SELECT (`parent_driver_link_id`, `parent_id`, `driver_id`)
+ON `driver_monitoring_dev`.`parentdriverlinks` TO 'vehicle_link_app'@'localhost';
+
+-- SELECT includes WHERE columns, not just returned columns.
+-- Includes Task #37 sent_at reads and digest/expiry rotation + delivery status.
+-- No token_hash SELECT, no acceptance/status UPDATE and no generated-column writes.
+GRANT SELECT (`invitation_id`, `driver_id`, `parent_email`, `status`, `sent_at`),
+      INSERT (`driver_id`, `parent_email`, `token_hash`, `status`,
+              `consent_given_at`, `expires_at`),
+      UPDATE (`token_hash`, `expires_at`, `sent_at`)
+ON `driver_monitoring_dev`.`parentinvitations` TO 'vehicle_link_app'@'localhost';
+
+SHOW GRANTS FOR 'vehicle_link_app'@'localhost';

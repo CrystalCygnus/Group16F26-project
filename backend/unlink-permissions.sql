@@ -1,6 +1,6 @@
--- UC-10: run this ONE grant as an administrator on the existing local database.
--- The existing application account already has the required SELECT permissions.
--- Do not rerun CREATE USER, schema.sql or seed.sql for this feature.
--- No record, table, database or password is created or deleted here.
-GRANT UPDATE (unlinked_at)
-    ON driver_monitoring_dev.drivervehicles TO 'vehicle_link_app'@'localhost';
+-- SUPERSEDED by AB#64; this notice executes no SQL.
+-- Canonical procedure: database/permissions/README.md.
+-- Fresh account ONLY: database/permissions/001-create-local-app-user.sql.
+-- Existing or new account grants: database/permissions/002-current-features.sql.
+-- Optional future authentication: database/permissions/003-future-auth.sql.
+-- Existing accounts: skip account creation; never reset their passwords.
