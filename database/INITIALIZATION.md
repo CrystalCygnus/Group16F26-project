@@ -1,6 +1,7 @@
 # AB#63 database initialization contract
 
-This is the SQL execution contract, not the final onboarding README (AB#65).
+This is the SQL execution contract. Complete Windows onboarding and API checks
+are in [backend/README.md](../backend/README.md).
 All SQL is reviewed and executed manually in MySQL Workbench on MySQL 8.0.46 or MySQL 8.4.
 Nothing is executed by Node.js or by these documentation files.
 
@@ -25,8 +26,8 @@ Nothing is executed by Node.js or by these documentation files.
    account with `permissions/001-create-local-app-user.sql` (lookup and CREATE
    separately), then run `permissions/002-current-features.sql`. Existing accounts
    skip creation. Optionally apply `permissions/003-future-auth.sql`.
-7. Verify SHOW GRANTS using a new application connection. Final onboarding and
-   live API/SMTP validation remain AB#65. The application account cannot run seeds.
+7. Verify SHOW GRANTS using a new application connection. Follow the backend
+   README and verification/RESULTS.md for tests. The application account cannot run seeds.
 
 Configure Workbench to stop script execution on errors. A failed CREATE is a stop
 condition, not permission to continue. DDL can commit independently; wrapping an
@@ -72,5 +73,5 @@ passwords or invitation tokens belong in SQL or documentation.
   permissions are not implemented here.
 
 Static review is not MySQL execution or proof of live database compatibility.
-AB#65 should validate fresh installation and upgrades in separate disposable test
-instances, and regress Link Vehicle, Unlink Vehicle and Mailtrap invitations.
+Live acceptance still requires an approved separate disposable test instance;
+see verification/RESULTS.md for completed checks and the manual checklist.

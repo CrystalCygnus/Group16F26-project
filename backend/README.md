@@ -1,166 +1,248 @@
 # Driver Safety Backend
 
-Node.js, Express and MySQL backend for vehicle linking, vehicle unlinking and parent invitations.
-Authentication is not implemented yet: every `driverId` supplied by a request is development-only and must not be
-treated as a verified identity.
+Node.js + Express + mysql2/promise. Current features: Link Vehicle, Unlink Vehicle,
+Invite Parent with Mailtrap Email Sandbox. Authentication is not implemented:
+caller-supplied driverId is development-only, not verified identity.
 
-## Local configuration
+## Local Development Setup (Windows)
 
-Install dependencies and copy the example configuration:
+### Prerequisites
+
+- Git for Windows and access to this repository.
+- Node.js with npm. Express 5 requires Node >=18; use a maintained Node version
+  meeting the checked-in lockfile dependencies. Record `node --version` and
+  `npm.cmd --version` in your test evidence. No Node version is pinned here.
+- A running local MySQL Server 8.0.46 or 8.4, with administrator access for setup.
+  Workbench is a client, not a replacement for the server Windows service.
+- MySQL Workbench for manual SQL execution and separate admin/application connections.
+- A Mailtrap Email Sandbox account/inbox with its SMTP integration credentials.
+  Use Email Sandbox, not a production sending service. Credentials are local only.
+
+PowerShell examples use `npm.cmd` to avoid Windows blocking npm.ps1. It invokes
+npm without changing the machine's execution policy.
+
+### 1. Clone
 
 ```powershell
-Set-Location 'D:\sofeware ide\repos\drivesafe\Group16F26-project\backend'
-npm install
-Copy-Item .env.example .env
+git clone https://github.com/CrystalCygnus/Group16F26-project.git
+Set-Location .\Group16F26-project
+git switch feature/database-setup
 ```
 
-`backend/.env` is ignored by Git. Keep database and SMTP passwords only in that local file. Never place credentials,
-raw invitation tokens or invitation links in source code, commits, screenshots or logs.
+Use the team's merged branch once this feature branch is merged. If already cloned,
+use that checkout; do not discard local changes.
 
-The database must remain `driver_monitoring_dev`, and the application must use the restricted
-`vehicle_link_app@localhost` account rather than root. Existing migrations and permission scripts are reviewed and
-executed manually; starting the application never creates a database or changes grants.
+### 2. Fresh database only: manual Workbench execution
 
-Start the server:
+Connect as local administrator. First inspect:
 
-```powershell
-npm start
-Invoke-RestMethod http://localhost:3000/api/health
+```sql
+SELECT VERSION(), @@lower_case_table_names, @@session.time_zone;
+SHOW DATABASES LIKE 'driver_monitoring_dev';
 ```
 
-The health endpoint confirms HTTP availability only; it does not prove MySQL or SMTP connectivity.
+If the database exists, STOP and use the existing-database section below.
+Enable stop-on-error in Workbench. Do not execute all SQL files recursively.
 
-## API overview
-
-| Method and route | Feature | Success |
+| Order | File relative to repository root | Action |
 | --- | --- | --- |
-| `GET /api/health` | Health check | 200 |
-| `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
-| `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
-| `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
+| 1 | database/init/001-core-tables.sql | Database plus users, vehicles, drivervehicles |
+| 2 | database/init/002-parent-invitations.sql | parentdriverlinks, parentinvitations |
+| 3 | database/permissions/001-create-local-app-user.sql | Run lookup alone; CREATE alone only if account absent |
+| 4 | database/permissions/002-current-features.sql | All current feature column grants, including email retry/status |
+| 5, optional | database/permissions/003-future-auth.sql | Future registration/login grants only; no auth API |
+| 6, optional | database/seeds/001-local-demo.sql | One fictional Driver, Parent and Vehicle |
 
-All database statements use parameterized queries. Transactional writers lock the Driver row first so operations for
-the same Driver use a consistent lock order.
+Inspect SHOW CREATE TABLE after each schema file. Account creation generates a
+password locally; privately save it in a credential store/local ignored .env.
+Never export its result grid. Existing accounts skip CREATE; do not reset them.
+Seed transaction statements must stop on errors; manually ROLLBACK rather than
+continuing to COMMIT. Seed is sequentially repeatable, not concurrency-safe.
+It skips existing matching data without correcting it. Accounts deliberately cannot
+log in. No links, invitations or tokens are seeded; IDs need not start at 1.
 
-## Link Vehicle — AB#28
+Canonical details: [initialization](../database/INITIALIZATION.md),
+[permissions](../database/permissions/README.md),
+[future schema](../database/future-schema.md). Old top-level SQL entry points and
+backend/unlink-permissions.sql are notices only; do not run them instead.
 
-```http
-POST /api/vehicle-links
-Content-Type: application/json
+### Existing database: preserve data
 
-{"driverId":1,"vehicleId":10}
-```
+Do not run init scripts or rerun seed to repair an existing database. Follow
+[UPGRADE.md](../database/migrations/UPGRADE.md): inventory actual table names,
+columns, constraints and grants; compare with the five canonical definitions.
+A matching five-table database needs no schema migration. Do not rename tables.
+If case-sensitive names, missing tables or other drift exist, stop and prepare a
+reviewed targeted migration; do not drop/recreate, merge or disable foreign keys.
 
-The API verifies the Driver and vehicle, rejects an existing active association, and inserts into `drivervehicles`.
-Repeating an active link returns 409. Missing records return 404, a non-Driver returns 422, invalid input returns 400,
-and safe database failures return 503.
+As administrator inspect SHOW GRANTS, run only permissions/002-current-features.sql
+for missing current privileges, and optionally 003-future-auth.sql. If the account
+is genuinely absent, use the separate account-creation procedure. Existing passwords
+and wider grants are preserved. Reconnect backend sessions after privilege changes.
 
-The table currently has no database constraint that uniquely represents only active associations. Every application
-writer must follow the same Driver-first locking rule; direct SQL writes bypass this protection.
-
-## Unlink Vehicle / UC-10 — AB#31
-
-`linkId` is the association ID, not `vehicle_id`:
-
-```http
-DELETE /api/vehicle-links/7
-Content-Type: application/json
-
-{"driverId":1}
-```
-
-The API verifies ownership and changes only `drivervehicles.unlinked_at`. It does not delete the association, so its ID
-and historical trip references remain available. Repeating the request returns 409 without changing the unlink time.
-Invalid IDs return 400; an association not owned by the supplied Driver returns 404 without disclosing another
-Driver's data.
-
-The restricted account requires this AB#31 permission:
-
-```sql
-GRANT UPDATE (`unlinked_at`)
-ON `driver_monitoring_dev`.`drivervehicles`
-TO 'vehicle_link_app'@'localhost';
-```
-
-`withActiveVehicleLink(pool, driverId, linkId, operation)` is available for a future Start Trip API. It verifies and
-locks an active association on the same transaction and connection as the supplied operation. No Start Trip backend
-route exists yet, so the project must not claim that local mobile recording is already blocked.
-
-Read-only persistence verification:
+### 3. Local environment and dependencies
 
 ```powershell
-node .\verify-vehicle-link.js <driverId> <linkId>
+Set-Location .\backend
+if (-not (Test-Path -LiteralPath .env)) {
+    Copy-Item -LiteralPath .env.example -Destination .env
+}
+npm.cmd ci
 ```
 
-## Invite Parent — AB#34 Tasks #35 and #36
+Edit the ignored .env privately. Never overwrite an existing .env. Use these keys
+from .env.example (values below intentionally omit credentials):
 
-```http
-POST /api/parent-invitations
-Content-Type: application/json
+| Setting | Local value/source |
+| --- | --- |
+| PORT | 3000, or your chosen free HTTP port |
+| DB_HOST / DB_PORT | 127.0.0.1 / local MySQL port, usually 3306 |
+| DB_NAME | driver_monitoring_dev; db.js rejects other database names |
+| DB_USER | vehicle_link_app; root is rejected |
+| DB_PASSWORD | Your locally generated/supplied application password |
+| SMTP_HOST / SMTP_PORT / SMTP_SECURE | Sandbox integration values; example uses sandbox.smtp.mailtrap.io / 2525 / false |
+| SMTP_USER / SMTP_PASSWORD | Your private Mailtrap Sandbox SMTP credentials |
+| SMTP_FROM_NAME / SMTP_FROM_EMAIL | Development sender; defaults in .env.example |
+| INVITATION_ACCEPT_BASE_URL | http://localhost:3001/accept-parent-invitation (placeholder) |
 
-{"driverId":1,"parentEmail":"parent@example.test","consentGiven":true}
-```
+Quote values containing dotenv comment characters such as #. Exported process
+environment variables take precedence over .env; check local overrides privately.
+Do not paste credentials, hashes or invitation links in logs, Git or screenshots.
+npm ci uses backend/package-lock.json; do not replace it with npm install to hide
+lockfile mismatch errors. Dependency download failures require network access.
 
-`consentGiven` must be JSON Boolean `true`. Emails are trimmed, lowercased and validated. The API verifies the Driver,
-checks a registered Parent and `parentdriverlinks`, and prevents an already linked Parent.
-
-The service creates a 32-byte cryptographically secure random token and stores only its SHA-256 hash in
-`parentinvitations.token_hash`. The plaintext token exists only in process memory for the email and is never returned
-by the API or logged. Invitations expire after 24 hours.
-
-The prototype stores consent directly as `parentinvitations.consent_given_at`, differing from the original ER diagram's
-separate `ConsentRecords` entity. A separate table may later support consent-text versions or withdrawal history.
-
-```text
-parentinvitations: invitation_id, driver_id, parent_email, token_hash, status,
-                   consent_given_at, created_at, expires_at, sent_at, accepted_at
-parentdriverlinks: parent_driver_link_id, parent_id, driver_id, linked_at
-```
-
-## Nodemailer and Mailtrap sandbox — Task #37
-
-Mailtrap Email Sandbox captures development messages. A `sandbox-accepted` API result means only that its SMTP server
-accepted the message; it does not mean a real recipient received or opened it.
-
-Required local `.env` keys:
-
-```dotenv
-SMTP_HOST=sandbox.smtp.mailtrap.io
-SMTP_PORT=2525
-SMTP_SECURE=false
-SMTP_USER=
-SMTP_PASSWORD=
-SMTP_FROM_NAME=Driver Safety App
-SMTP_FROM_EMAIL=no-reply@driver-safety.test
-INVITATION_ACCEPT_BASE_URL=http://localhost:3001/accept-parent-invitation
-```
-
-The localhost acceptance URL is a development placeholder. No acceptance page currently exists, and this work does
-not modify `DriverSafetyApp/`.
-
-`sent_at` changes only after Nodemailer's `accepted` result includes the intended address. SMTP failure leaves the
-Pending row unsent. Repeating the request rotates the hash and expiry on that row, invalidating the earlier token. An
-already accepted invitation returns 409. If SMTP accepts but the database status update fails, the API returns 503 and
-reports uncertain delivery rather than claiming success.
-
-Required Task #37 column privileges before a live sandbox test:
-
-```sql
-GRANT SELECT (`sent_at`),
-      UPDATE (`token_hash`, `expires_at`, `sent_at`)
-ON `driver_monitoring_dev`.`parentinvitations`
-TO 'vehicle_link_app'@'localhost';
-```
-
-Invitation diagnostics contain only a failure stage, sanitized code and predefined safe message—never SQL text,
-credentials, raw tokens, links or email content.
-
-## Tests
+### 4. Tests, connectivity and startup
 
 ```powershell
-npm test
+# From backend: guarded execution of the exact npm test suite, without .env reads
+node ..\database\verification\run-mock-tests.cjs
+# Normal team workflow (loads local .env on server-module import):
+npm.cmd test
+npm.cmd start
 ```
 
-The full mock-based suite covers Health Check, Link Vehicle, Unlink Vehicle, Parent Invitation persistence/retry, SMTP
-templates and sandbox acceptance. It does not alter the live database or send email. Database persistence and Mailtrap
-delivery remain separate manual integration tests.
+The guarded runner is the command used for AB#65 safe verification. It disables
+dotenv.config and blocks real mysql2 pool/connection creation and Nodemailer
+transports in test child processes. Loopback HTTP tests still run. It does not
+change the application. Neither mock tests nor health prove live DB/SMTP access.
+
+In Workbench create a NEW application connection using the same host/port as .env,
+user vehicle_link_app, and its locally held password. Run the application section
+of [read-only checks](../database/verification/001-read-only-checks.sql):
+
+```sql
+SELECT VERSION(), USER(), CURRENT_USER(), DATABASE();
+SHOW GRANTS FOR CURRENT_USER;
+SELECT user_id, role, email FROM driver_monitoring_dev.users LIMIT 0;
+```
+
+CURRENT_USER() must resolve to vehicle_link_app@localhost. The verification file
+separates restricted reads from administrator-only metadata/data inspection.
+LIMIT 0 returns no records and checks reads only. For optional Node connectivity
+verification, `node .\diagnose-db.js` reads your local .env and connects read-only;
+run it yourself only after confirming the target. It does not verify write/lock
+privileges. This command was NOT run during AB#65.
+
+## Manual API and persistence tests
+
+These operations WRITE test rows. Run them only in an explicitly chosen test
+instance, not against a populated development database by accident. For isolated
+clean-install acceptance, first approve a separate Windows VM with its own MySQL
+service/data directory and checkout. Keep driver_monitoring_dev inside that VM;
+never reuse the development data directory or credentials. Test 8.0.46 and 8.4
+separately. No VM/server is provisioned automatically by this repository.
+
+With backend running, open a second PowerShell terminal:
+
+```powershell
+$base = 'http://localhost:3000'
+Invoke-RestMethod "$base/api/health"
+# Expected 200: { status: 'ok' }; HTTP availability only.
+```
+
+As administrator in Workbench query seed user/vehicle IDs using the read-only
+verification file. Copy the Driver and Vehicle IDs into prompts below; never use
+the Parent ID as driverId:
+
+```powershell
+$driverId = [int](Read-Host 'Actual seeded Driver user_id')
+$vehicleId = [int](Read-Host 'Actual seeded vehicle_id')
+$linkResult = Invoke-RestMethod -Method Post -Uri "$base/api/vehicle-links" `
+  -ContentType 'application/json' `
+  -Body (@{ driverId = $driverId; vehicleId = $vehicleId } | ConvertTo-Json)
+$linkId = $linkResult.link.linkId
+# Expected 201. Repeating this POST while active should return 409.
+
+Invoke-RestMethod -Method Delete -Uri "$base/api/vehicle-links/$linkId" `
+  -ContentType 'application/json' `
+  -Body (@{ driverId = $driverId } | ConvertTo-Json)
+# Expected 200; repeating DELETE should return 409.
+
+$parentEmail = 'pat.parent@example.test'
+Invoke-RestMethod -Method Post -Uri "$base/api/parent-invitations" `
+  -ContentType 'application/json' `
+  -Body (@{ driverId = $driverId; parentEmail = $parentEmail;
+            consentGiven = $true } | ConvertTo-Json)
+# Expected 201, delivery status sandbox-accepted when Sandbox SMTP accepts.
+```
+
+PowerShell throws on 4xx/5xx responses; inspect the HTTP status and sanitized JSON
+error. 400 means invalid input, 404 missing/not-owned record, 409 conflicting state,
+422 wrong role, 502 SMTP failure, and 503 database/configuration/uncertain status.
+Do not paste raw exception dumps with credentials into issue reports.
+
+In Workbench use the administrator section of the read-only checks and filter to
+the returned IDs. Refresh queries after each request:
+
+- Link creates one drivervehicles row with unlinked_at NULL.
+- Duplicate link returns 409 without another active row.
+- Unlink retains the same link_id and fills unlinked_at; repeated unlink leaves it
+  unchanged. Re-link after unlink may create a new association ID.
+- Invitation creates a Pending row; expiry should be roughly 24 hours after issue.
+  After SMTP acceptance sent_at is populated, while accepted_at remains NULL.
+  No acceptance page/API exists. Never select or display token_hash for evidence.
+- In your Mailtrap **Email Sandbox inbox**, check recipient, subject and message.
+  The email contains a live invitation link; do not copy it into test evidence.
+  Sandbox acceptance does not mean real-world delivery or Parent acceptance.
+- Repeating an already-sent Pending invitation returns 409. An unsent Pending row
+  can be retried, rotating its digest/expiry on the same ID. Controlled SMTP-failure
+  retry testing belongs in the isolated environment; do not disrupt live settings.
+
+All writers use Driver-first transaction locking. Active driver/vehicle uniqueness
+is application-enforced, not a database unique pair constraint. parentdriverlinks
+supports duplicate-parent detection but invitation acceptance is not implemented.
+Invitation consent_given_at is not a complete location-consent history.
+
+## Troubleshooting
+
+| Symptom | Check / safe action |
+| --- | --- |
+| 1045 Access denied | Correct host/port/user and private password; verify CURRENT_USER and account host with admin. Do not reset an existing password or grant to '%' as a shortcut. |
+| ECONNREFUSED / timeout | MySQL Windows service, actual TCP port and local connectivity; Workbench client installation alone does not start a server. |
+| 1142 / 1143 missing table/column permission | Admin SHOW GRANTS, run canonical 002-current-features.sql, reconnect pools. Inspect all relevant WHERE/locking columns; never grant ALL. |
+| 1146 missing table / 1049 database | Verify instance/schema and actual table-name case. Existing databases use upgrade review; fresh scripts are not repairs. |
+| 409 link or invitation conflict | Inspect current test rows. Unlink through API if appropriate; use another fictional recipient for a new invitation. Do not delete historical rows to rerun tests. |
+| Duplicate seed / unexpected role or vehicle | Seed skips matching rows and does not repair them. Inspect IDs and values. Never assume ID=1, run seed concurrently, or add global plate uniqueness without jurisdiction design. |
+| 502 email / no Sandbox message | Verify private Sandbox SMTP integration values, target inbox and consentGiven=true. Check only sanitized stage/code; an unsent Pending row can retry. |
+| 503 after SMTP acceptance | Inspect sent_at and sanitized failure stage. Delivery may be uncertain; don't claim failure means no email or retry blindly. |
+| npm.ps1 blocked | Use npm.cmd; no execution-policy change is needed. |
+| Health works, feature fails | Health has no DB/SMTP checks. Verify restricted DB reads, grants, schema and SMTP independently. |
+
+## Compatibility and test evidence
+
+SQL review targets MySQL 8.0.46 and 8.4, not MariaDB or MySQL 5.7. Random password
+creation is supported since 8.0.18; enforced CHECK constraints since 8.0.16; FOR SHARE
+needs SELECT only since 8.0.22. FOR UPDATE still needs SELECT plus an applicable
+UPDATE/DELETE/LOCK TABLES privilege; existing column UPDATE grants are retained.
+Generated STORED columns, InnoDB FKs, ENUM and utf8mb4_0900_ai_ci are used. Review
+actual generated-column collation, table-name case and time-zone behavior per instance.
+This is a documentation/static compatibility review, not an execution certificate.
+
+Official references: [CREATE USER](https://dev.mysql.com/doc/refman/8.0/en/create-user.html),
+[CHECK](https://dev.mysql.com/doc/refman/8.0/en/create-table-check-constraints.html),
+[locking reads](https://dev.mysql.com/doc/refman/8.0/en/innodb-locking-reads.html).
+
+See [AB#65 verification record and checklist](../database/verification/RESULTS.md).
+Git checks exclude .env contents: confirm it is ignored/untracked and inspect
+tracked files without printing candidate secret values. This is a scoped scan of
+the current checkout, not proof that no secret ever appeared in Git history.

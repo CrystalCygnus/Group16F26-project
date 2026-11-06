@@ -19,7 +19,7 @@ Node.js. Never run every SQL file recursively. Stop on the first error.
 4. Optionally run `003-future-auth.sql` only when preparing registration/login.
 5. Optional fictional seed is run as administrator, not the application account.
 6. Reconnect the backend after grants; existing pooled sessions can retain privilege
-   state. Full live API/Mailtrap regression remains AB#65.
+   state. See ../verification/RESULTS.md for outstanding live API/Mailtrap checks.
 
 Do not copy an environment file over an existing one. Required connection settings
 are DB_NAME=driver_monitoring_dev, DB_USER=vehicle_link_app and local host/port.
@@ -110,6 +110,6 @@ The following now contain notices only, after checking grant coverage:
 - database/034-parent-invitations-permissions.sql -> 002 grants.
 - backend/unlink-permissions.sql -> 002 grants.
 
-The Task #37 grant snippets in backend/README.md are covered by 002 as well.
-They remain historical documentation, not a separate required step. Use this
+The former Task #37 grant snippets in backend/README.md are covered by 002 as well.
+They are not a separate required step. Use this
 folder as the canonical permissions source. No API, schema or credentials change.
