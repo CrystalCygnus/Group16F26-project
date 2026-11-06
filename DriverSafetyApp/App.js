@@ -3,7 +3,7 @@ import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'r
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
  
-const RECORD_INTERVAL_MS = 20000; // UC-1: record every 20 seconds
+const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
  
 function formatTime(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -21,11 +21,16 @@ export default function App() {
   const accelRef = useRef({ x: 0, y: 0, z: 0 });
   const accelSub = useRef(null);
   const startedAt = useRef(null);
+  const posRef = useRef(null); // latest GPS position from watchPositionAsync
+  const posSub = useRef(null);
  
   useEffect(() => () => stopRecording(), []);
  
-  async function recordOnce() {
-    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+  // Takes one sample from the latest GPS position and accelerometer reading.
+  // A timer calls it once per second, so samples stay evenly spaced even if a GPS fix is slow.
+  function recordOnce() {
+    const pos = posRef.current;
+    if (!pos) return; // no GPS fix yet
     const a = accelRef.current;
     setRecords((prev) => [
       {
@@ -44,7 +49,9 @@ export default function App() {
     if (recordTimer.current) clearInterval(recordTimer.current);
     if (clockTimer.current) clearInterval(clockTimer.current);
     if (accelSub.current) accelSub.current.remove();
-    recordTimer.current = clockTimer.current = accelSub.current = null;
+    if (posSub.current) posSub.current.remove();
+    recordTimer.current = clockTimer.current = accelSub.current = posSub.current = null;
+    posRef.current = null;
   }
  
   // UC-2 Start Trip
@@ -65,7 +72,11 @@ export default function App() {
     Accelerometer.setUpdateInterval(1000);
     accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
     clockTimer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
-    await recordOnce();
+    // Keep the latest GPS position in posRef; the timer below samples it every second.
+    posSub.current = await Location.watchPositionAsync(
+      { accuracy: Location.Accuracy.High, timeInterval: RECORD_INTERVAL_MS, distanceInterval: 0 },
+      (pos) => (posRef.current = pos)
+    );
     recordTimer.current = setInterval(recordOnce, RECORD_INTERVAL_MS);
   }
  
@@ -101,7 +112,7 @@ export default function App() {
         </View>
         <Text style={styles.section}>Details ({records.length} records)</Text>
         <ScrollView style={{ flex: 1 }}>
-          {records.map((r, i) => (
+          {records.slice(0, 50).map((r, i) => (
             <Text key={i} style={styles.detail}>
               {r.time}  ·  {r.speed} km/h  ·  {r.accel} g
             </Text>
