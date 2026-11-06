@@ -1,6 +1,7 @@
 const path = require('node:path');
 require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 const mysql = require('mysql2/promise');
+const { withUtcSessions } = require('./utc-pool');
 
 let pool;
 
@@ -17,11 +18,14 @@ function getPool() {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('Invalid database port.');
   }
-  pool = mysql.createPool({
+  pool = withUtcSessions(mysql.createPool({
     host: DB_HOST, port, user: DB_USER, password: DB_PASSWORD, database: DB_NAME,
     waitForConnections: true, connectionLimit: 5, queueLimit: 20,
     connectTimeout: 5000,
-  });
+    // Serialize/parse Date values as UTC in both text and prepared protocols.
+    // withUtcSessions separately sets MySQL's TIMESTAMP/CURRENT_TIMESTAMP zone.
+    timezone: 'Z',
+  }));
   return pool;
 }
 

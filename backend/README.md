@@ -4,6 +4,15 @@ Node.js + Express + mysql2/promise. Current features: Link Vehicle, Unlink Vehic
 Invite Parent with Mailtrap Email Sandbox. Authentication is not implemented:
 caller-supplied driverId is development-only, not verified identity.
 
+## Docker MySQL alternative (Windows host backend)
+
+For a separate MySQL 8.4 instance on 127.0.0.1:3307, follow the
+[Docker setup guide](../database/docker/README.md). Only MySQL runs in Docker;
+Express/Expo remain on Windows. The guide includes startup, local secrets, optional
+seed, Docker-specific account matching and terminal-only DB overrides without
+editing backend/.env. The localhost-account instructions below are for native
+MySQL, not the Docker gateway account. Do not run native init against Docker manually.
+
 ## Local Development Setup (Windows)
 
 ### Prerequisites
@@ -246,3 +255,12 @@ See [AB#65 verification record and checklist](../database/verification/RESULTS.m
 Git checks exclude .env contents: confirm it is ignored/untracked and inspect
 tracked files without printing candidate secret values. This is a scoped scan of
 the current checkout, not proof that no secret ever appeared in Git history.
+
+## UTC convention
+
+The backend uses mysql2 timezone Z and awaits MySQL session time_zone +00:00 on
+every connection checkout. Dates and ISO JSON describe UTC instants. Invitation
+expiry is 24 elapsed hours, including DST; do not use local calendar arithmetic.
+Core DATETIME fields are UTC by convention. See [UTC.md](UTC.md) for the root cause,
+regression tests, historical-data limitations and Docker verification results.
+Restart the backend after updating; existing invitation records are not repaired.
