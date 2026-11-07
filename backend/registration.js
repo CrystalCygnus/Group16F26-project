@@ -1,3 +1,5 @@
+const { hashPassword: defaultHashPassword } = require('./password');
+
 // Roles are stored as free text in Users.role. Other modules compare against the
 // exact strings 'Driver' and 'Parent', so only these canonical values are accepted.
 const ROLES = Object.freeze(['Driver']);
@@ -61,21 +63,27 @@ function validateRegistration(input) {
   return { fullName, email, password, role };
 }
 
-function createRegistrationService({ getPool }) {
+function createRegistrationService({ getPool, hashPassword = defaultHashPassword }) {
   if (typeof getPool !== 'function') throw new TypeError('getPool must be a function.');
 
   return async function registerUser(input) {
-    const { email } = validateRegistration(input);
-
-    // Duplicate-email check. Parameterised, and only the email is read.
-    const [existing] = await getPool().execute(
-      'SELECT user_id FROM users WHERE email = ? LIMIT 1', [email]
-    );
-    if (existing.length) throw apiError(409, 'An account with this email already exists.');
-
-    // Task 3 hashes the password and saves the user. Until then the request is
-    // fully validated but nothing is stored.
-    throw apiError(501, 'Account creation is not available yet.');
+    const { fullName, email, password, role } = validateRegistration(input);
+    // Hash before touching the database; the plaintext never leaves this function.
+    const passwordHash = await hashPassword(password);
+    try {
+      const [result] = await getPool().execute(
+        'INSERT INTO users (full_name, email, password_hash, role) VALUES (?, ?, ?, ?)',
+        [fullName, email, passwordHash, role]
+      );
+      return { user: { userId: result.insertId, fullName, email, role } };
+    } catch (error) {
+      // The UNIQUE index on Users.email is the authority: it is atomic, so two
+      // simultaneous registrations cannot both succeed (a SELECT-then-INSERT could).
+      if (error?.code === 'ER_DUP_ENTRY' || error?.errno === 1062) {
+        throw apiError(409, 'An account with this email already exists.');
+      }
+      throw error;
+    }
   };
 }
 

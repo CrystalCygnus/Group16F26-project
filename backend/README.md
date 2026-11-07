@@ -35,7 +35,7 @@ The health endpoint confirms HTTP availability only; it does not prove MySQL or 
 | Method and route | Feature | Success |
 | --- | --- | --- |
 | `GET /api/health` | Health check | 200 |
-| `POST /api/register` | Register an account: validation and duplicate-email check | 501 until Task 3 |
+| `POST /api/register` | Register an account | 201 |
 | `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
 | `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
 | `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
@@ -52,18 +52,33 @@ Content-Type: application/json
 {"fullName":"Alex Driver","email":"alex@example.test","password":"at-least-8-characters","role":"Driver"}
 ```
 
+`201` returns `{"user":{"userId":…,"fullName":…,"email":…,"role":…}}`. The password and its hash are never returned.
+
 | Status | Meaning |
 | --- | --- |
 | 400 | Missing or invalid field. The body is `{"error":…,"fields":{"email":"…"}}`, listing every problem at once. |
 | 409 | An account with this email already exists. |
-| 501 | The request is valid and the email is free, but saving the account is not built yet (Task 3). |
-| 503 | Safe database failure (no SQL or credentials in the response or log). |
+| 503 | Safe database failure (no SQL, credentials or hashes in the response or log). |
 
 Validation: full name 1–100 characters; a valid email (max 254); password 8–128 characters and not only spaces;
 role must be exactly one of the accepted values (`Driver` for now).
 
-The duplicate-email check reads only `users.email` with a parameterised query, which the restricted account already
-may do (`database/034-parent-invitations-permissions.sql`).
+Passwords are hashed with Node's built-in `scrypt` (N=2^15, r=8, p=3, random 16-byte salt) and stored as
+`scrypt$N$r$p$salt$hash`. The parameters travel with each hash so they can be raised later; `password.js` also exports
+`verifyPassword` for the future login endpoint. No extra npm package is required.
+
+Duplicate emails are detected by the existing `UNIQUE KEY uq_users_email`, not by a SELECT followed by an INSERT, so two
+simultaneous requests cannot both succeed. Because the index uses the `utf8mb4_0900_ai_ci` collation, MySQL treats
+emails that differ only by case or accents as the same address.
+
+The restricted account needs this permission before registration works against the real database. Review and run
+`database/registration-permissions.sql` manually:
+
+```sql
+GRANT INSERT (`full_name`, `email`, `password_hash`, `role`)
+ON `driver_monitoring_dev`.`users`
+TO 'vehicle_link_app'@'localhost';
+```
 
 ## Link Vehicle — AB#28
 

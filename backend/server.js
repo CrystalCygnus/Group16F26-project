@@ -39,7 +39,6 @@ function createApp({ parentInvitationWorkflow, registration } = {}) {
         return res.status(400).json({ error: error.message, fields: error.fields || {} });
       }
       if (error.status === 409) return res.status(409).json({ error: error.message });
-      if (error.status === 501) return res.status(501).json({ error: error.message });
       // Never log the request body, SQL text or hashes: only validated error metadata.
       console.error('Registration failed:', safeDatabaseError(error));
       return res.status(503).json({ error: 'Registration is temporarily unavailable.' });
