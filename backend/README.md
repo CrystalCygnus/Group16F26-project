@@ -52,6 +52,12 @@ Content-Type: application/json
 {"fullName":"Alex Driver","email":"alex@example.test","password":"at-least-8-characters","role":"Driver"}
 ```
 
+A Parent registers the same way with `"role":"Parent"`:
+
+```json
+{"fullName":"Sam Parent","email":"Sam@Example.test","password":"at-least-8-characters","role":"Parent"}
+```
+
 `201` returns `{"user":{"userId":…,"fullName":…,"email":…,"role":…}}`. The password and its hash are never returned.
 
 | Status | Meaning |
@@ -61,7 +67,11 @@ Content-Type: application/json
 | 503 | Safe database failure (no SQL, credentials or hashes in the response or log). |
 
 Validation: full name 1–100 characters; a valid email (max 254); password 8–128 characters and not only spaces;
-role must be exactly one of the accepted values (`Driver` for now).
+role must be exactly `Driver` or `Parent` (case-sensitive, because other modules compare against those strings).
+
+Emails are trimmed and lower-cased before validation, storage and the response, the same normalisation Parent
+invitations use. A Parent who registers as `Mum@Example.com ` is therefore stored as `mum@example.com` and is found by
+an invitation sent to that address, and `MUM@example.com` counts as a duplicate of it.
 
 Passwords are hashed with Node's built-in `scrypt` (N=2^15, r=8, p=3, random 16-byte salt) and stored as
 `scrypt$N$r$p$salt$hash`. The parameters travel with each hash so they can be raised later; `password.js` also exports

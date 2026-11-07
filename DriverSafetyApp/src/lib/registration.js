@@ -7,8 +7,9 @@ const EMAIL_MAX = 254;
 const PASSWORD_MIN = 8;
 const PASSWORD_MAX = 128;
 
+// Same normalisation as the server: trimmed and lower-cased.
 function normalizeEmail(value) {
-  return String(value ?? '').trim();
+  return String(value ?? '').trim().toLowerCase();
 }
 
 // Returns an object of { field: message }. An empty object means the form is valid.
