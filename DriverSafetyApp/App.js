@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
  
@@ -13,7 +13,9 @@ function formatTime(sec) {
 }
  
 export default function App() {
-  const [screen, setScreen] = useState('home'); // home | active
+  const [screen, setScreen] = useState('home'); // home | consent | active
+  const [consentGiven, setConsentGiven] = useState(false); // UC-12: Driver allowed data collection
+  const [locationDenied, setLocationDenied] = useState(false); // phone location permission was refused
   const [records, setRecords] = useState([]);
   const [lastTrips, setLastTrips] = useState([]);
   const [elapsed, setElapsed] = useState(0);
@@ -27,6 +29,17 @@ export default function App() {
   const posSub = useRef(null);
  
   useEffect(() => () => stopRecording(), []);
+
+  // When the Driver comes back from the phone settings, check the permission again
+  // so the warning on the home screen disappears once location is allowed.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', async (state) => {
+      if (state !== 'active') return;
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status === 'granted') setLocationDenied(false);
+    });
+    return () => sub.remove();
+  }, []);
  
   // Takes one sample from the latest GPS position and accelerometer reading.
   // A timer calls it once per second, so samples stay evenly spaced even if a GPS fix is slow.
@@ -60,10 +73,33 @@ export default function App() {
     posRef.current = null;
   }
  
-  // UC-2 Start Trip
+  // UC-2 Start Trip: ask for consent first (UC-12), then start the trip.
+  function onStartTripPress() {
+    if (!consentGiven) {
+      setScreen('consent');
+      return;
+    }
+    startTrip();
+  }
+
+  // UC-12: the Driver allows data collection, then the phone's location prompt opens.
+  function allowConsent() {
+    setConsentGiven(true);
+    setScreen('home');
+    startTrip(); // requests location permission before recording
+  }
+
+  // UC-12: the Driver declines. No trip starts; consent is asked again next time.
+  function declineConsent() {
+    setConsentGiven(false);
+    setScreen('home');
+    Alert.alert('Trip not started', 'A trip can only be recorded after you allow data collection.');
+  }
+
   async function startTrip() {
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') {
+      setLocationDenied(true); // Start Trip stays blocked until location is allowed
       Alert.alert(
         'Location permission needed',
         'Please allow location access in your phone settings to start a trip.',
@@ -71,6 +107,7 @@ export default function App() {
       );
       return; // trip is not started
     }
+    setLocationDenied(false);
     setRecords([]);
     setElapsed(0);
     setGpsLost(false);
@@ -98,6 +135,27 @@ export default function App() {
     Alert.alert('Trip ended', 'The trip is saved.');
   }
  
+  if (screen === 'consent') {
+    return (
+      <View style={styles.screen}>
+        <Text style={styles.hello}>Before your first trip</Text>
+        <Text style={styles.section}>What we collect</Text>
+        <Text style={styles.consentText}>While a trip is in progress, the app records your GPS position, speed and acceleration.</Text>
+        <Text style={styles.section}>Who can see it</Text>
+        <Text style={styles.consentText}>Only you and the Parents you link to your account.</Text>
+        <Text style={styles.section}>Why</Text>
+        <Text style={styles.consentText}>The data is used to calculate your driving score. Nothing is recorded outside a trip.</Text>
+        <View style={{ flex: 1 }} />
+        <Pressable style={styles.primary} onPress={allowConsent}>
+          <Text style={styles.primaryText}>Allow</Text>
+        </Pressable>
+        <Pressable style={styles.secondary} onPress={declineConsent}>
+          <Text style={styles.secondaryText}>Decline</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   if (screen === 'active') {
     const latest = records[0];
     return (
@@ -146,7 +204,15 @@ export default function App() {
       <View style={[styles.box, styles.vehicle]}>
         <Text style={styles.boxSmall}>Vehicle: not linked</Text>
       </View>
-      <Pressable style={styles.primary} onPress={startTrip}>
+      {locationDenied && (
+        <View style={styles.warningBox}>
+          <Text style={styles.warningText}>Location access is off. Allow it in your phone settings to start a trip.</Text>
+          <Pressable onPress={() => Linking.openSettings()}>
+            <Text style={styles.warningLink}>Open Settings</Text>
+          </Pressable>
+        </View>
+      )}
+      <Pressable style={styles.primary} onPress={onStartTripPress}>
         <Text style={styles.primaryText}>Start Trip</Text>
       </Pressable>
       <Text style={styles.section}>Last Trips</Text>
@@ -177,6 +243,12 @@ const styles = StyleSheet.create({
   tileValue: { fontSize: 22, fontWeight: '700', color: '#111', marginTop: 4 },
   primary: { backgroundColor: '#111', borderRadius: 6, paddingVertical: 16, alignItems: 'center', marginVertical: 12 },
   primaryText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  warningBox: { backgroundColor: '#FEE2E2', borderRadius: 6, padding: 12, marginBottom: 4 },
+  warningText: { fontSize: 14, color: '#B91C1C', marginBottom: 6 },
+  warningLink: { fontSize: 14, color: '#B91C1C', fontWeight: '700', textDecorationLine: 'underline' },
+  secondary: { borderWidth: 1, borderColor: '#111', borderRadius: 6, paddingVertical: 16, alignItems: 'center' },
+  secondaryText: { color: '#111', fontSize: 16, fontWeight: '700' },
+  consentText: { fontSize: 15, color: '#374151', lineHeight: 22, marginBottom: 8 },
   section: { fontSize: 15, fontWeight: '600', color: '#111', marginTop: 8, marginBottom: 8 },
   detail: { fontSize: 13, color: '#374151', marginBottom: 6 },
   tripRow: { borderWidth: 1, borderColor: '#111', borderRadius: 6, padding: 12, marginBottom: 8 },
