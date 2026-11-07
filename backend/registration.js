@@ -2,7 +2,7 @@ const { hashPassword: defaultHashPassword } = require('./password');
 
 // Roles are stored as free text in Users.role. Other modules compare against the
 // exact strings 'Driver' and 'Parent', so only these canonical values are accepted.
-const ROLES = Object.freeze(['Driver']);
+const ROLES = Object.freeze(['Driver', 'Parent']);
 
 const FULL_NAME_MAX = 100;   // Users.full_name VARCHAR(100)
 const EMAIL_MAX = 254;       // practical limit; Users.email is VARCHAR(255)
@@ -13,8 +13,11 @@ function apiError(status, message, extra = {}) {
   return Object.assign(new Error(message), { status }, extra);
 }
 
+// Stored emails are always trimmed and lower-cased. Parent invitations look accounts up
+// by the lower-cased address (parent-invitations.js), so a Parent who registers as
+// "Mum@Example.com " must be saved as "mum@example.com" to be found.
 function normalizeEmail(value) {
-  return value.trim();
+  return value.trim().toLowerCase();
 }
 
 // Collects every problem so the form can show them all at once.
