@@ -3,7 +3,8 @@ import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'r
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
  
-const RECORD_INTERVAL_MS = 20000; // UC-1: record every 20 seconds
+const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
+const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
  
 function formatTime(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -16,25 +17,35 @@ export default function App() {
   const [records, setRecords] = useState([]);
   const [lastTrips, setLastTrips] = useState([]);
   const [elapsed, setElapsed] = useState(0);
+  const [gpsLost, setGpsLost] = useState(false);
   const recordTimer = useRef(null);
   const clockTimer = useRef(null);
   const accelRef = useRef({ x: 0, y: 0, z: 0 });
   const accelSub = useRef(null);
   const startedAt = useRef(null);
+  const posRef = useRef(null); // latest GPS position from watchPositionAsync
+  const posSub = useRef(null);
  
   useEffect(() => () => stopRecording(), []);
  
-  async function recordOnce() {
-    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+  // Takes one sample from the latest GPS position and accelerometer reading.
+  // A timer calls it once per second, so samples stay evenly spaced even if a GPS fix is slow.
+  function recordOnce() {
+    const pos = posRef.current;
+    // GPS signal lost: no fix yet, or the last fix is too old. Skip this sample and
+    // show a warning; recording resumes by itself when a new fix arrives.
+    const lost = !pos || Date.now() - pos.timestamp > GPS_LOST_AFTER_MS;
+    setGpsLost(lost);
+    if (lost) return;
     const a = accelRef.current;
     setRecords((prev) => [
       {
-        time: new Date().toLocaleTimeString(),
-        // rounded to 2 decimals (~1 km) so screenshots do not show an exact location
-        lat: pos.coords.latitude.toFixed(2),
-        lng: pos.coords.longitude.toFixed(2),
-        speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6).toFixed(1),
-        accel: Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z).toFixed(2),
+        // Stored at full precision so the route can be drawn and the trip scored later.
+        timestamp: new Date().toISOString(),
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6), // km/h
+        accel: Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z), // g
       },
       ...prev,
     ]);
@@ -44,7 +55,9 @@ export default function App() {
     if (recordTimer.current) clearInterval(recordTimer.current);
     if (clockTimer.current) clearInterval(clockTimer.current);
     if (accelSub.current) accelSub.current.remove();
-    recordTimer.current = clockTimer.current = accelSub.current = null;
+    if (posSub.current) posSub.current.remove();
+    recordTimer.current = clockTimer.current = accelSub.current = posSub.current = null;
+    posRef.current = null;
   }
  
   // UC-2 Start Trip
@@ -60,12 +73,17 @@ export default function App() {
     }
     setRecords([]);
     setElapsed(0);
+    setGpsLost(false);
     startedAt.current = new Date();
     setScreen('active'); // status: In progress
     Accelerometer.setUpdateInterval(1000);
     accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
     clockTimer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
-    await recordOnce();
+    // Keep the latest GPS position in posRef; the timer below samples it every second.
+    posSub.current = await Location.watchPositionAsync(
+      { accuracy: Location.Accuracy.High, timeInterval: RECORD_INTERVAL_MS, distanceInterval: 0 },
+      (pos) => (posRef.current = pos)
+    );
     recordTimer.current = setInterval(recordOnce, RECORD_INTERVAL_MS);
   }
  
@@ -85,14 +103,18 @@ export default function App() {
     return (
       <View style={styles.screen}>
         <Text style={styles.status}>Trip status: In progress</Text>
+        {gpsLost && (
+          <Text style={styles.warning}>GPS signal lost. Recording will resume when the signal returns.</Text>
+        )}
         <View style={[styles.box, styles.map]}>
           <Text style={styles.boxLabel}>Live Map</Text>
-          {latest && <Text style={styles.boxSmall}>GPS {latest.lat}, {latest.lng}</Text>}
+          {/* shown rounded to 2 decimals (~1 km) so screenshots do not show an exact location */}
+          {latest && <Text style={styles.boxSmall}>GPS {latest.lat.toFixed(2)}, {latest.lng.toFixed(2)}</Text>}
         </View>
         <View style={styles.row}>
           <View style={[styles.box, styles.tile]}>
             <Text style={styles.boxSmall}>Speed</Text>
-            <Text style={styles.tileValue}>{latest ? latest.speed : '0.0'} km/h</Text>
+            <Text style={styles.tileValue}>{latest ? latest.speed.toFixed(1) : '0.0'} km/h</Text>
           </View>
           <View style={[styles.box, styles.tile]}>
             <Text style={styles.boxSmall}>Time</Text>
@@ -101,9 +123,9 @@ export default function App() {
         </View>
         <Text style={styles.section}>Details ({records.length} records)</Text>
         <ScrollView style={{ flex: 1 }}>
-          {records.map((r, i) => (
+          {records.slice(0, 50).map((r, i) => (
             <Text key={i} style={styles.detail}>
-              {r.time}  ·  {r.speed} km/h  ·  {r.accel} g
+              {new Date(r.timestamp).toLocaleTimeString()}  ·  {r.speed.toFixed(1)} km/h  ·  {r.accel.toFixed(2)} g
             </Text>
           ))}
         </ScrollView>
@@ -143,6 +165,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff', paddingTop: 64, paddingHorizontal: 20, paddingBottom: 32 },
   hello: { fontSize: 24, fontWeight: '600', color: '#111', marginBottom: 16 },
   status: { fontSize: 14, color: '#2E7D32', fontWeight: '600', marginBottom: 12 },
+  warning: { fontSize: 14, color: '#B91C1C', fontWeight: '600', backgroundColor: '#FEE2E2', padding: 10, borderRadius: 6, marginBottom: 12 },
   box: { backgroundColor: '#E5E7EB', borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
   score: { height: 140, marginBottom: 14 },
   vehicle: { height: 50, alignItems: 'flex-start', paddingHorizontal: 14, marginBottom: 14 },
