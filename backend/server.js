@@ -6,13 +6,15 @@ const { createParentInvitationRepository } = require('./parent-invitation-reposi
 const { createInvitationEmailService } = require('./parent-invitation-email');
 const { createSmtpTransport } = require('./smtp-transport');
 const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostics');
+const { createRegistrationService } = require('./registration');
 
 const PORT = process.env.PORT || 3000;
 
 // Authentication/authorization is unfinished: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow } = {}) {
+function createApp({ parentInvitationWorkflow, registration } = {}) {
   const app = express();
+  const registerUser = registration || createRegistrationService({ getPool });
   const repository = createParentInvitationRepository(getPool);
   const invitationWorkflow = parentInvitationWorkflow || createParentInvitationWorkflow({
     repository,
@@ -26,6 +28,21 @@ function createApp({ parentInvitationWorkflow } = {}) {
 
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok' });
+  });
+
+  app.post('/api/register', async (req, res) => {
+    try {
+      const result = await registerUser(req.body);
+      return res.status(201).json(result);
+    } catch (error) {
+      if (error.status === 400) {
+        return res.status(400).json({ error: error.message, fields: error.fields || {} });
+      }
+      if (error.status === 409) return res.status(409).json({ error: error.message });
+      // Never log the request body, SQL text or hashes: only validated error metadata.
+      console.error('Registration failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Registration is temporarily unavailable.' });
+    }
   });
 
   app.post('/api/vehicle-links', async (req, res) => {

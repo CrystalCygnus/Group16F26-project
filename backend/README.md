@@ -30,12 +30,63 @@ MySQL, not the Docker gateway account. Do not run native init against Docker man
 PowerShell examples use `npm.cmd` to avoid Windows blocking npm.ps1. It invokes
 npm without changing the machine's execution policy.
 
-### 1. Clone
+## API overview
 
-```powershell
-git clone https://github.com/CrystalCygnus/Group16F26-project.git
-Set-Location .\Group16F26-project
-git switch feature/database-setup
+| Method and route | Feature | Success |
+| --- | --- | --- |
+| `GET /api/health` | Health check | 200 |
+| `POST /api/register` | Register an account | 201 |
+| `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
+| `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
+| `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
+
+All database statements use parameterized queries. Transactional writers lock the Driver row first so operations for
+the same Driver use a consistent lock order.
+
+## Register
+
+```http
+POST /api/register
+Content-Type: application/json
+
+{"fullName":"Alex Driver","email":"alex@example.test","password":"at-least-8-characters","role":"Driver"}
+```
+
+`201` returns `{"user":{"userId":…,"fullName":…,"email":…,"role":…}}`. The password and its hash are never returned.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Missing or invalid field. The body is `{"error":…,"fields":{"email":"…"}}`, listing every problem at once. |
+| 409 | An account with this email already exists. |
+| 503 | Safe database failure (no SQL, credentials or hashes in the response or log). |
+
+Validation: full name 1–100 characters; a valid email (max 254); password 8–128 characters and not only spaces;
+role must be exactly one of the accepted values (`Driver` for now).
+
+Passwords are hashed with Node's built-in `scrypt` (N=2^15, r=8, p=3, random 16-byte salt) and stored as
+`scrypt$N$r$p$salt$hash`. The parameters travel with each hash so they can be raised later; `password.js` also exports
+`verifyPassword` for the future login endpoint. No extra npm package is required.
+
+Duplicate emails are detected by the existing `UNIQUE KEY uq_users_email`, not by a SELECT followed by an INSERT, so two
+simultaneous requests cannot both succeed. Because the index uses the `utf8mb4_0900_ai_ci` collation, MySQL treats
+emails that differ only by case or accents as the same address.
+
+The restricted account needs this permission before registration works against the real database. Review and run
+`database/registration-permissions.sql` manually:
+
+```sql
+GRANT INSERT (`full_name`, `email`, `password_hash`, `role`)
+ON `driver_monitoring_dev`.`users`
+TO 'vehicle_link_app'@'localhost';
+```
+
+## Link Vehicle — AB#28
+
+```http
+POST /api/vehicle-links
+Content-Type: application/json
+
+{"driverId":1,"vehicleId":10}
 ```
 
 Use the team's merged branch once this feature branch is merged. If already cloned,
