@@ -1,0 +1,35 @@
+name: driver-safety-db
+services:
+  mysql:
+    image: mysql:8.4
+    ports:
+      - "127.0.0.1:3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+      MYSQL_ROOT_HOST: localhost
+      DOCKER_DEMO_SEED: ${DOCKER_DEMO_SEED:-0}
+    secrets:
+      - mysql_root_password
+      - mysql_app_password
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database/init/001-core-tables.sql:/docker-entrypoint-initdb.d/001-core-tables.sql:ro
+      - ./database/init/002-parent-invitations.sql:/docker-entrypoint-initdb.d/002-parent-invitations.sql:ro
+      - ./database/docker/003-configure-app.sh:/docker-entrypoint-initdb.d/003-configure-app.sh:ro
+      - ./database/permissions/002-current-features.sql:/opt/driver-safety/current-features.sql:ro
+      - ./database/seeds/001-local-demo.sql:/opt/driver-safety/local-demo.sql:ro
+      - ./database/docker/healthcheck.sh:/opt/driver-safety/healthcheck.sh:ro
+    healthcheck:
+      test: ["CMD", "bash", "/opt/driver-safety/healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+volumes:
+  mysql_data:
+secrets:
+  mysql_root_password:
+    file: ${MYSQL_ROOT_PASSWORD_FILE:?Set MYSQL_ROOT_PASSWORD_FILE in .env.docker}
+  mysql_app_password:
+    file: ${MYSQL_APP_PASSWORD_FILE:?Set MYSQL_APP_PASSWORD_FILE in .env.docker}
