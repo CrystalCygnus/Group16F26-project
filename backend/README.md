@@ -35,12 +35,35 @@ The health endpoint confirms HTTP availability only; it does not prove MySQL or 
 | Method and route | Feature | Success |
 | --- | --- | --- |
 | `GET /api/health` | Health check | 200 |
+| `POST /api/register` | Register an account: validation and duplicate-email check | 501 until Task 3 |
 | `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
 | `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
 | `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
 
 All database statements use parameterized queries. Transactional writers lock the Driver row first so operations for
 the same Driver use a consistent lock order.
+
+## Register
+
+```http
+POST /api/register
+Content-Type: application/json
+
+{"fullName":"Alex Driver","email":"alex@example.test","password":"at-least-8-characters","role":"Driver"}
+```
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Missing or invalid field. The body is `{"error":…,"fields":{"email":"…"}}`, listing every problem at once. |
+| 409 | An account with this email already exists. |
+| 501 | The request is valid and the email is free, but saving the account is not built yet (Task 3). |
+| 503 | Safe database failure (no SQL or credentials in the response or log). |
+
+Validation: full name 1–100 characters; a valid email (max 254); password 8–128 characters and not only spaces;
+role must be exactly one of the accepted values (`Driver` for now).
+
+The duplicate-email check reads only `users.email` with a parameterised query, which the restricted account already
+may do (`database/034-parent-invitations-permissions.sql`).
 
 ## Link Vehicle — AB#28
 
