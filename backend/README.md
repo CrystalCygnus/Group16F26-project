@@ -81,14 +81,12 @@ Duplicate emails are detected by the existing `UNIQUE KEY uq_users_email`, not b
 simultaneous requests cannot both succeed. Because the index uses the `utf8mb4_0900_ai_ci` collation, MySQL treats
 emails that differ only by case or accents as the same address.
 
-The restricted account needs this permission before registration works against the real database. Review and run
-`database/registration-permissions.sql` manually:
-
-```sql
-GRANT INSERT (`full_name`, `email`, `password_hash`, `role`)
-ON `driver_monitoring_dev`.`users`
-TO 'vehicle_link_app'@'localhost';
-```
+Registration's four-column INSERT grant is included in the canonical
+`database/permissions/002-current-features.sql`. Fresh Docker installs apply it
+automatically to `vehicle_link_app@%`. Existing Docker volumes must receive the
+additive grant described in `database/docker/README.md`; restarting does not replay
+initialization. `database/registration-permissions.sql` is now a notice only.
+Registration does not require password-hash SELECT or profile UPDATE privileges.
 
 ## Link Vehicle — AB#28
 

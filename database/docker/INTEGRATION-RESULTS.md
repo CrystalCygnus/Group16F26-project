@@ -123,3 +123,32 @@ still fails closed with 401. Real authenticated success, wrong authenticated Par
 session/token expiry and the email-to-authenticated-acceptance end-to-end flow await
 working authentication. Repository integration does not certify those HTTP flows;
 no production bypass, temporary public route or SMTP send was introduced.
+
+## Registration permission fix verified ¡ª 2026-11-11
+
+Application connection forced to 127.0.0.1:3307, driver_monitoring_dev; server UUID
+matched container-local administrator and CURRENT_USER was vehicle_link_app@%.
+Applied only INSERT(full_name,email,password_hash,role) on users to that account.
+Canonical current-feature grants now supply registration on fresh Docker installs;
+registration-permissions.sql is a compatibility notice, avoiding divergent grants.
+
+Real existing Express /api/register was served temporarily on host loopback only,
+using the normal app pool and unchanged API. Random reserved-domain fictional
+Driver and Parent emails each returned 201; trimmed/lowercase email and canonical
+roles were verified. Admin-only readback confirmed scrypt hashes verify the generated
+test password; neither plaintext nor hashes appeared in responses/logs. Duplicate
+emails returned 409. Invalid Admin role returned 400 and inserted no row. App
+password_hash SELECT remained denied; no broad grants, DELETE or GRANT OPTION added.
+
+Finally removed only the two exact random fixture emails and verified the data
+snapshot of all five tables matched the original. Auto-increment counters advanced
+normally and were not reset. No existing accounts, invitations or relationships
+were modified. No passwords/.env/volumes changed. Future tables remain uncreated.
+This verifies registration, not Login or authenticated invitation acceptance.
+
+Post-change validation: complete backend suite 91 passed, 0 failed; static grant
+coverage now includes registration.js (23 SQL statements checked), and passes.
+Docker init-hook shell syntax and git diff whitespace checks pass. The running
+container sees the updated canonical grants through its existing bind mount.
+Fresh Windows/macOS automatic grant flow was inspected, not tested by creating
+new volumes or running on a macOS host.
