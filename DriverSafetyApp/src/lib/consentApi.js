@@ -1,43 +1,34 @@
-// UC-12 consent calls to the backend. Never throws: every call resolves to
-// { ok: true, ... } or { ok: false, message }.
-const TIMEOUT_MS = 8000;
+// UC-12 consent calls to the backend, sent as the signed-in Driver (Bearer token).
+// Never throws: every call resolves to { ok: true, ... } or { ok: false, message }.
+import { requestJson } from './http';
+
 const NETWORK_FAILURE = 'Could not reach the server. Check your connection and try again.';
+const SIGNED_OUT = 'Your session has ended. Please log in again.';
 const SERVER_FAILURE = 'Consent could not be saved. Please try again.';
 
-async function request(url, options) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    const response = await fetch(url, { ...options, signal: controller.signal });
-    const body = await response.json().catch(() => null);
-    return { response, body };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+function failure(result) {
+  if (result.networkError) return { ok: false, message: NETWORK_FAILURE };
+  if (result.status === 401) return { ok: false, message: SIGNED_OUT };
+  return { ok: false, message: result.body?.error || SERVER_FAILURE };
 }
 
 // Returns { ok: true, consentGiven } where consentGiven is true, false,
 // or null if the Driver has never answered.
-export async function fetchLatestConsent(baseUrl, driverId) {
-  const result = await request(
-    `${baseUrl}/api/consents/latest?driverId=${encodeURIComponent(driverId)}&consentType=location`,
-    { headers: { Accept: 'application/json' } }
-  );
-  if (!result) return { ok: false, message: NETWORK_FAILURE };
-  if (!result.response.ok) return { ok: false, message: result.body?.error || SERVER_FAILURE };
+export async function fetchLatestConsent(baseUrl, token) {
+  const result = await requestJson({ url: `${baseUrl}/api/consents/latest?consentType=location`, token, timeoutMs: 8000 });
+  if (result.status !== 200) return failure(result);
   return { ok: true, consentGiven: result.body?.consent ? result.body.consent.consentGiven : null };
 }
 
 // Saves the Driver's Allow (true) or Decline (false).
-export async function saveConsent(baseUrl, driverId, consentGiven) {
-  const result = await request(`${baseUrl}/api/consents`, {
+export async function saveConsent(baseUrl, token, consentGiven) {
+  const result = await requestJson({
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ driverId, consentType: 'location', consentGiven }),
+    url: `${baseUrl}/api/consents`,
+    token,
+    body: { consentType: 'location', consentGiven },
+    timeoutMs: 8000,
   });
-  if (!result) return { ok: false, message: NETWORK_FAILURE };
-  if (result.response.status !== 201) return { ok: false, message: result.body?.error || SERVER_FAILURE };
+  if (result.status !== 201) return failure(result);
   return { ok: true };
 }

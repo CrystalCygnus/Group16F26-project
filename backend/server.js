@@ -8,16 +8,21 @@ const { createInvitationEmailService } = require('./parent-invitation-email');
 const { createSmtpTransport } = require('./smtp-transport');
 const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostics');
 const { createRegistrationService } = require('./registration');
+const { createLoginService } = require('./login');
+const { createAuthMiddleware, requireRole } = require('./auth');
 const { recordConsent, getLatestConsent } = require('./consent');
 
 const PORT = process.env.PORT || 3000;
 
-// Authentication/authorization is unfinished: driverId is still supplied by the caller.
+// Log in issues session tokens and createAuthMiddleware verifies them (see /api/me), but the vehicle-link
+// and parent-invitation routes below are not behind it yet: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow, registration,
+function createApp({ parentInvitationWorkflow, registration, login, authenticate,
   resolveAuthenticatedUser = async () => null, parentInvitationAcceptance } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
+  const loginUser = login || createLoginService({ getPool });
+  const requireLogin = authenticate || createAuthMiddleware({ getPool });
   const repository = createParentInvitationRepository(getPool);
   const acceptInvitation = parentInvitationAcceptance ||
     createParentInvitationAcceptanceService({ repository });
@@ -65,10 +70,33 @@ function createApp({ parentInvitationWorkflow, registration,
     }
   });
 
-  // UC-12: save the Driver's Allow / Decline decision (driverId supplied by the caller until auth exists).
-  app.post('/api/consents', async (req, res) => {
+  app.post('/api/login', async (req, res) => {
     try {
-      const consent = await recordConsent(getPool(), req.body);
+      const result = await loginUser(req.body);
+      // The response carries a session token: browsers and proxies must not keep a copy.
+      res.set('Cache-Control', 'no-store');
+      return res.json(result);
+    } catch (error) {
+      if (error.status === 400) {
+        return res.status(400).json({ error: error.message, fields: error.fields || {} });
+      }
+      if (error.status === 401) return res.status(401).json({ error: error.message });
+      // Never log the request body, SQL text, password hashes or tokens.
+      console.error('Login failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Log in is temporarily unavailable.' });
+    }
+  });
+
+  // First route behind the auth middleware: who is this token for? The app calls it on
+  // start-up to learn the current role and to find out whether a stored token still works.
+  app.get('/api/me', requireLogin, (req, res) => {
+    res.json({ user: req.auth.user });
+  });
+
+  // UC-12: save the signed-in Driver's Allow / Decline decision.
+  app.post('/api/consents', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const consent = await recordConsent(getPool(), { ...req.body, driverId: req.auth.user.userId });
       return res.status(201).json({ consent });
     } catch (error) {
       if ([400, 404, 422].includes(error.status)) return res.status(error.status).json({ error: error.message });
@@ -78,10 +106,9 @@ function createApp({ parentInvitationWorkflow, registration,
   });
 
   // UC-12: checked before each trip. consent is null when the Driver has never answered.
-  app.get('/api/consents/latest', async (req, res) => {
-    const driverId = /^[1-9]\d{0,9}$/.test(String(req.query.driverId)) ? Number(req.query.driverId) : NaN;
+  app.get('/api/consents/latest', requireLogin, requireRole('Driver'), async (req, res) => {
     try {
-      const consent = await getLatestConsent(getPool(), driverId, req.query.consentType);
+      const consent = await getLatestConsent(getPool(), req.auth.user.userId, req.query.consentType);
       return res.json({ consent });
     } catch (error) {
       if (error.status === 400) return res.status(400).json({ error: error.message });

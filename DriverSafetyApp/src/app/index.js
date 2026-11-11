@@ -12,7 +12,8 @@ export default function Welcome() {
         <Text accessibilityRole="header" style={styles.title}>Driver Safety</Text>
         <Text style={styles.subtitle}>Safer trips, shared with the people who care.</Text>
       </View>
-      <PrimaryButton title="Create account" onPress={() => router.push('/register')} />
+      <PrimaryButton title="Log In" onPress={() => router.push('/login')} />
+      <PrimaryButton title="Create account" variant="secondary" onPress={() => router.push('/register')} />
     </View>
   );
 }
