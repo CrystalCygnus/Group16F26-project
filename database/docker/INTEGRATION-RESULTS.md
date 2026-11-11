@@ -68,3 +68,58 @@ utc-pool.js. See ../../backend/UTC.md for details. New invitation #2 has exactly
 Live UTC/Toronto text and prepared-protocol Date checks, both DST transitions,
 concurrent UTC sessions and vehicle link/unlink UTC readback passed. Automated
 suite: 66 passed. No permissions/schema/password changes were needed.
+
+## Invitation acceptance: Docker permission and transaction verification — 2026-11-11
+
+The existing Docker instance was updated through its container-local administrator
+socket using the existing mounted secret. No credentials were printed or changed.
+Application connections were forced to 127.0.0.1:3307 and their server UUID matched
+that of the named container. The native Windows MySQL server was not accessed.
+
+The actual account is `vehicle_link_app@%`. Only these missing column privileges
+were added (all prior grants retained):
+
+```sql
+GRANT SELECT (token_hash, expires_at, accepted_at), UPDATE (status, accepted_at)
+ON driver_monitoring_dev.parentinvitations TO 'vehicle_link_app'@'%';
+GRANT INSERT (parent_id, driver_id)
+ON driver_monitoring_dev.parentdriverlinks TO 'vehicle_link_app'@'%';
+```
+
+No table-wide privilege, DELETE, GRANT OPTION or account/password change was added.
+Existing SELECT privileges already covered invitation IDs, Driver IDs, recipient
+email, status and association IDs. Parent/Driver account reads and locks also
+already had the necessary grants. Password-hash SELECT remains denied.
+
+Executed `node backend/verify-parent-invitation-acceptance.js` with these results:
+
+- Real restricted-pool queries successfully read the required columns.
+- Two concurrent repository acceptances produced one success and one 409.
+- Exactly one association and an Accepted invitation with accepted_at were committed.
+- Reacceptance, a second invitation for an existing pair, and a direct duplicate
+  insert were rejected; the database unique constraint was exercised.
+- A test-only connection wrapper substituted equal IDs for the association INSERT,
+  causing a real MySQL CHECK constraint failure after the real acceptance UPDATE.
+  The repository rolled back: Pending status, NULL accepted_at, no association.
+  Retrying through the unmodified repository succeeded.
+- An expired Pending invitation returned 410 using the database clock.
+- UTC session +00:00 and the 86400-second invitation lifetime were verified.
+- Fictional fixtures were removed in finally; before/after snapshots of all existing
+  users, invitations and parent-driver links matched. Auto-increment counters were
+  allowed to advance, never reset. No existing real records were modified.
+- Complete backend suite: 91 passed, 0 failed. Database static verification passed;
+  Docker init-hook shell syntax and git diff whitespace checks passed.
+
+Fresh-install path verified by inspection: compose.yaml mounts the updated canonical
+permissions file at /opt/driver-safety/current-features.sql. The existing
+003-configure-app.sh initial-install hook reads it and translates localhost to %
+for the Docker account. The running container sees the updated file. Thus new empty
+Docker installations receive these grants automatically. No new-volume installation
+was executed, and no volume was reset/deleted. Existing volumes do not rerun init
+hooks; this instance received only the explicit additive grants above.
+
+Authentication remains the only application-flow blocker: production HTTP acceptance
+still fails closed with 401. Real authenticated success, wrong authenticated Parent,
+session/token expiry and the email-to-authenticated-acceptance end-to-end flow await
+working authentication. Repository integration does not certify those HTTP flows;
+no production bypass, temporary public route or SMTP send was introduced.

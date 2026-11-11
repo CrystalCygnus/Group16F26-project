@@ -1,7 +1,8 @@
 const express = require('express');
 const { getPool } = require('./db');
 const { createVehicleLink, unlinkVehicle } = require('./vehicle-links');
-const { createParentInvitationService, createParentInvitationWorkflow } = require('./parent-invitations');
+const { createParentInvitationService, createParentInvitationWorkflow,
+  createParentInvitationAcceptanceService } = require('./parent-invitations');
 const { createParentInvitationRepository } = require('./parent-invitation-repository');
 const { createInvitationEmailService } = require('./parent-invitation-email');
 const { createSmtpTransport } = require('./smtp-transport');
@@ -12,10 +13,13 @@ const PORT = process.env.PORT || 3000;
 
 // Authentication/authorization is unfinished: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow, registration } = {}) {
+function createApp({ parentInvitationWorkflow, registration,
+  resolveAuthenticatedUser = async () => null, parentInvitationAcceptance } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
   const repository = createParentInvitationRepository(getPool);
+  const acceptInvitation = parentInvitationAcceptance ||
+    createParentInvitationAcceptanceService({ repository });
   const invitationWorkflow = parentInvitationWorkflow || createParentInvitationWorkflow({
     repository,
     invitationService: createParentInvitationService({ repository }),
@@ -25,6 +29,21 @@ function createApp({ parentInvitationWorkflow, registration } = {}) {
   });
 
   app.use(express.json());
+
+  app.post('/api/parent-invitations/accept', async (req, res) => {
+    try {
+      // Integration boundary for future verified sessions; default is fail-closed.
+      const principal = await resolveAuthenticatedUser(req);
+      const result = await acceptInvitation(req.body || {}, principal);
+      return res.status(200).json(result);
+    } catch (error) {
+      if ([400, 401, 403, 409, 410, 422].includes(error.status)) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      console.error('Invitation acceptance failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Invitation acceptance is temporarily unavailable.' });
+    }
+  });
 
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok' });
