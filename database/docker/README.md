@@ -297,3 +297,23 @@ same approved migration sequence after the five-table baseline, then apply grant
 No migration runner or new feature table is introduced by this permission fix.
 Never delete/reset volumes, disable foreign keys, or replay baseline CREATE scripts
 against populated databases. Keep scripts LF-encoded on both operating systems.
+
+## Phase 2 ERD: fresh and existing Docker volumes
+
+Fresh Windows/macOS installations now receive nine tables: compose mounts
+migrations/001-phase2-erd.sql as 002-phase2-erd.sql after the two baseline scripts
+and before 003-configure-app.sh. It is the same versioned SQL used for upgrades,
+not a second maintained schema. The init hook requires the four new tables before
+creating the application account; existing account-repair behavior is preserved.
+
+For populated volumes, follow ../migrations/UPGRADE.md: preview with
+`node database/docker/migrate.cjs`, review, then run with `--apply`. Do not delete or
+recreate the volume or rerun baseline CREATE scripts. No need to restart/recreate
+an existing container just to run this upgrade. Node and Docker CLI commands are
+identical on Windows/macOS. The application still connects to 127.0.0.1:3307.
+
+`node database/verification/phase2-erd.test.cjs` verifies all nine tables and runs
+rollback-only relationship/NFR-4 tests. Existing app grants and restricted health
+reads remain unchanged: no Trip/GPS/Score/Consent API exists yet to justify grants.
+The prior proposal-only description above is historical; the four ERD names now
+replace the three earlier candidate names. See ../future-schema.md for contracts.

@@ -152,3 +152,34 @@ Docker init-hook shell syntax and git diff whitespace checks pass. The running
 container sees the updated canonical grants through its existing bind mount.
 Fresh Windows/macOS automatic grant flow was inspected, not tested by creating
 new volumes or running on a macOS host.
+
+## Phase 2 ERD V001 ¡ª 2026-11-11
+
+Visually checked the supplied Phase 2 report page 19 and read page 5 NFR-4.
+Applied migrations/001-phase2-erd.sql to the UUID-verified Docker database through
+its container-local administrator. Host connection was restricted to 127.0.0.1:3307.
+The migration adds four ERD tables and five NFR-4 triggers; no existing table ALTER,
+record rewrite, password change or application grant is included. The initial
+postflight needed normalization of MySQL CHECK-expression quote escaping; after
+fixing the verifier, every new definition matched and repeat --apply was a no-op.
+
+Verified nine lowercase InnoDB tables, original relationship FKs, new columns/types,
+nullability/defaults, PKs, indexes, RESTRICT FKs, unique score per Trip, CHECKs and
+trigger bodies. Rollback-only SQL tests passed eight positive checks and sixteen
+expected constraint failures: missing FK targets, direct/empty/partial completion,
+coordinate/speed/score/Boolean ranges, duplicate scores, completed-data mutation,
+historical-link deletion protection and rollback restoration. UTC and millisecond
+precision passed. All nine tables' row-data snapshots matched before/after; no
+fixture remained. Auto-increment sequences may advance and were not reset.
+
+Existing backend regression: 91 passed, 0 failed. Static schema/grant verification
+covers nine tables and 23 existing SQL statements. Compose configuration validation,
+init-hook bash syntax and diff whitespace checks passed. No future Trip/GPS/Score/
+Consent app grants added. Fresh-install mounting/order was inspected and validated,
+not exercised by creating/deleting a volume; no macOS host was available for runtime
+validation. Run the same scripts on macOS Docker Desktop for local acceptance.
+
+NFR-4 database safeguards are implemented, but end-to-end reliability still requires
+the future Trip API to verify the upload manifest, handle retries, commit atomically
+and report saved only after COMMIT. Existing frontend in-memory completion has not
+been rewritten. Report differences and unsettled contracts are in future-schema.md.
