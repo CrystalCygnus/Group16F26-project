@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
+import { API_BASE_URL } from '../../config';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
 const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
+const CONNECTION_TIMEOUT_MS = 5000; // give up reaching the server after 5 seconds
  
 function formatTime(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -124,8 +126,27 @@ export default function DriverHome() {
     recordTimer.current = setInterval(recordOnce, RECORD_INTERVAL_MS);
   }
  
+  // Returns true if the phone can reach the backend (internet on and server up).
+  async function canReachServer() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), CONNECTION_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   // UC-3 End Trip
-  function stopTrip() {
+  async function stopTrip() {
+    // UC-3 exception: no connection. Show an error and keep the trip running.
+    if (!(await canReachServer())) {
+      Alert.alert('No connection', 'Check your internet connection and try again.');
+      return;
+    }
     stopRecording();
     setLastTrips((prev) => [
       { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: 'Completed' },
