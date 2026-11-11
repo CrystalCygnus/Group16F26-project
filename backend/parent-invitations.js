@@ -118,8 +118,26 @@ function createParentInvitationWorkflow({ invitationService, emailService, repos
 }
 
 module.exports = {
+  createParentInvitationAcceptanceService,
   createParentInvitationService,
   createParentInvitationWorkflow,
   hashInvitationToken,
   normalizeParentEmail,
 };
+
+function createParentInvitationAcceptanceService({ repository }) {
+  return async function acceptParentInvitation(input = {}, principal) {
+    // principal must come from server-side authentication, never request JSON.
+    if (!Number.isSafeInteger(principal?.userId) || principal.userId <= 0 ||
+        principal.userId > 4294967295) {
+      throw apiError(401, 'Authentication is required to accept an invitation.');
+    }
+    const token = input?.token;
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      throw apiError(400, 'Invalid invitation token.');
+    }
+    return repository.acceptInvitation({
+      tokenHash: hashInvitationToken(token), parentId: principal.userId,
+    });
+  };
+}

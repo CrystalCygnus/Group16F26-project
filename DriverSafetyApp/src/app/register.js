@@ -46,7 +46,12 @@ export default function Register() {
 
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="automatic" // keep the form below the iOS header
+      >
         {formError ? (
           <View accessibilityRole="alert" style={styles.banner}>
             <Text style={styles.bannerText}>{formError}</Text>
