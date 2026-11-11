@@ -5,7 +5,7 @@ import FormField from '../components/FormField';
 import PrimaryButton from '../components/PrimaryButton';
 import RolePicker from '../components/RolePicker';
 import { API_BASE_URL } from '../config';
-import { ROLES, homeRouteForRole } from '../lib/roles';
+import { ROLES } from '../lib/roles';
 import { submitRegistration, validateRegistrationForm } from '../lib/registration';
 import { colors } from '../theme';
 
@@ -35,8 +35,9 @@ export default function Register() {
     const result = await submitRegistration(values, { baseUrl: API_BASE_URL });
     setSubmitting(false);
     if (result.ok) {
+      // The account exists but nobody is signed in yet, so continue at the login screen.
       // replace, not push: Back must not return to a filled-in registration form.
-      router.replace(homeRouteForRole(result.user.role) ?? '/');
+      router.replace({ pathname: '/login', params: { registered: '1' } });
       return;
     }
     setErrors(result.fields);
