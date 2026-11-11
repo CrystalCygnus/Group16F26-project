@@ -7,8 +7,8 @@ const root = path.resolve(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const clean = text => text.replace(/--[^\n]*/g, '');
 const columns = new Map();
-for (const name of ['001-core-tables.sql', '002-parent-invitations.sql']) {
-  const sql = clean(read('database/init/' + name));
+for (const name of ['init/001-core-tables.sql', 'init/002-parent-invitations.sql', 'migrations/001-phase2-erd.sql']) {
+  const sql = clean(read('database/' + name));
   for (const [, table, body] of sql.matchAll(/CREATE TABLE `([^`]+)` \(([\s\S]*?)\) ENGINE=InnoDB;/g)) {
     assert.equal(table, table.toLowerCase());
     assert(!columns.has(table), 'duplicate table');
@@ -17,7 +17,7 @@ for (const name of ['001-core-tables.sql', '002-parent-invitations.sql']) {
   }
   assert(!/(?:^|;)\s*(DROP|DELETE|TRUNCATE|ALTER|RENAME|REPLACE)\b/i.test(sql));
 }
-assert.equal(columns.size, 5);
+assert.equal(columns.size, 9);
 const granted = new Set();
 const sql = clean(read('database/permissions/002-current-features.sql'));
 for (const [, specs, table] of sql.matchAll(/GRANT\s+([\s\S]*?)\s+ON\s+`driver_monitoring_dev`\.`(\w+)`\s+TO/g)) {
@@ -32,7 +32,7 @@ for (const [, specs, table] of sql.matchAll(/GRANT\s+([\s\S]*?)\s+ON\s+`driver_m
 let queries = 0;
 const need = (table, op, col) => assert(granted.has(`${table}:${op}:${col}`), `missing ${table}:${op}:${col}`);
 // Scoped parser for current simple single-table queries; reject unsupported forms.
-for (const file of ['vehicle-links.js', 'parent-invitation-repository.js', 'verify-vehicle-link.js']) {
+for (const file of ['vehicle-links.js', 'parent-invitation-repository.js', 'registration.js', 'verify-vehicle-link.js']) {
   const source = read('backend/' + file);
   for (const [, , raw] of source.matchAll(/(?:execute|query)\(\s*(['"`])([\s\S]*?)\1/g)) {
     queries++;
@@ -85,6 +85,6 @@ for (const name of tracked) {
   if (/^[ \t]*(?:DB_PASSWORD|SMTP_PASSWORD|SMTP_USER)[ \t]*=[ \t]*[^\s#]+/m.test(text)) candidates.push(name);
 }
 assert.equal(candidates.length, 0, 'review possible secret paths only: ' + candidates.join(', '));
-console.log(`PASS: 5 ordered lowercase tables; ${queries} API/helper SQL statements covered by column grants`);
+console.log(`PASS: 9 ordered lowercase tables; ${queries} API/helper SQL statements covered by column grants`);
 console.log('PASS: limited grants, guarded seed, .env ignored/untracked; tracked checkout credential-pattern scan');
 console.log('LIMIT: scoped static checks, not a SQL parser, live test, exhaustive secret scan or Git-history audit');

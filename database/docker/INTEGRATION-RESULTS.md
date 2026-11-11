@@ -68,3 +68,118 @@ utc-pool.js. See ../../backend/UTC.md for details. New invitation #2 has exactly
 Live UTC/Toronto text and prepared-protocol Date checks, both DST transitions,
 concurrent UTC sessions and vehicle link/unlink UTC readback passed. Automated
 suite: 66 passed. No permissions/schema/password changes were needed.
+
+## Invitation acceptance: Docker permission and transaction verification â€” 2026-11-11
+
+The existing Docker instance was updated through its container-local administrator
+socket using the existing mounted secret. No credentials were printed or changed.
+Application connections were forced to 127.0.0.1:3307 and their server UUID matched
+that of the named container. The native Windows MySQL server was not accessed.
+
+The actual account is `vehicle_link_app@%`. Only these missing column privileges
+were added (all prior grants retained):
+
+```sql
+GRANT SELECT (token_hash, expires_at, accepted_at), UPDATE (status, accepted_at)
+ON driver_monitoring_dev.parentinvitations TO 'vehicle_link_app'@'%';
+GRANT INSERT (parent_id, driver_id)
+ON driver_monitoring_dev.parentdriverlinks TO 'vehicle_link_app'@'%';
+```
+
+No table-wide privilege, DELETE, GRANT OPTION or account/password change was added.
+Existing SELECT privileges already covered invitation IDs, Driver IDs, recipient
+email, status and association IDs. Parent/Driver account reads and locks also
+already had the necessary grants. Password-hash SELECT remains denied.
+
+Executed `node backend/verify-parent-invitation-acceptance.js` with these results:
+
+- Real restricted-pool queries successfully read the required columns.
+- Two concurrent repository acceptances produced one success and one 409.
+- Exactly one association and an Accepted invitation with accepted_at were committed.
+- Reacceptance, a second invitation for an existing pair, and a direct duplicate
+  insert were rejected; the database unique constraint was exercised.
+- A test-only connection wrapper substituted equal IDs for the association INSERT,
+  causing a real MySQL CHECK constraint failure after the real acceptance UPDATE.
+  The repository rolled back: Pending status, NULL accepted_at, no association.
+  Retrying through the unmodified repository succeeded.
+- An expired Pending invitation returned 410 using the database clock.
+- UTC session +00:00 and the 86400-second invitation lifetime were verified.
+- Fictional fixtures were removed in finally; before/after snapshots of all existing
+  users, invitations and parent-driver links matched. Auto-increment counters were
+  allowed to advance, never reset. No existing real records were modified.
+- Complete backend suite: 91 passed, 0 failed. Database static verification passed;
+  Docker init-hook shell syntax and git diff whitespace checks passed.
+
+Fresh-install path verified by inspection: compose.yaml mounts the updated canonical
+permissions file at /opt/driver-safety/current-features.sql. The existing
+003-configure-app.sh initial-install hook reads it and translates localhost to %
+for the Docker account. The running container sees the updated file. Thus new empty
+Docker installations receive these grants automatically. No new-volume installation
+was executed, and no volume was reset/deleted. Existing volumes do not rerun init
+hooks; this instance received only the explicit additive grants above.
+
+Authentication remains the only application-flow blocker: production HTTP acceptance
+still fails closed with 401. Real authenticated success, wrong authenticated Parent,
+session/token expiry and the email-to-authenticated-acceptance end-to-end flow await
+working authentication. Repository integration does not certify those HTTP flows;
+no production bypass, temporary public route or SMTP send was introduced.
+
+## Registration permission fix verified ¡ª 2026-11-11
+
+Application connection forced to 127.0.0.1:3307, driver_monitoring_dev; server UUID
+matched container-local administrator and CURRENT_USER was vehicle_link_app@%.
+Applied only INSERT(full_name,email,password_hash,role) on users to that account.
+Canonical current-feature grants now supply registration on fresh Docker installs;
+registration-permissions.sql is a compatibility notice, avoiding divergent grants.
+
+Real existing Express /api/register was served temporarily on host loopback only,
+using the normal app pool and unchanged API. Random reserved-domain fictional
+Driver and Parent emails each returned 201; trimmed/lowercase email and canonical
+roles were verified. Admin-only readback confirmed scrypt hashes verify the generated
+test password; neither plaintext nor hashes appeared in responses/logs. Duplicate
+emails returned 409. Invalid Admin role returned 400 and inserted no row. App
+password_hash SELECT remained denied; no broad grants, DELETE or GRANT OPTION added.
+
+Finally removed only the two exact random fixture emails and verified the data
+snapshot of all five tables matched the original. Auto-increment counters advanced
+normally and were not reset. No existing accounts, invitations or relationships
+were modified. No passwords/.env/volumes changed. Future tables remain uncreated.
+This verifies registration, not Login or authenticated invitation acceptance.
+
+Post-change validation: complete backend suite 91 passed, 0 failed; static grant
+coverage now includes registration.js (23 SQL statements checked), and passes.
+Docker init-hook shell syntax and git diff whitespace checks pass. The running
+container sees the updated canonical grants through its existing bind mount.
+Fresh Windows/macOS automatic grant flow was inspected, not tested by creating
+new volumes or running on a macOS host.
+
+## Phase 2 ERD V001 ¡ª 2026-11-11
+
+Visually checked the supplied Phase 2 report page 19 and read page 5 NFR-4.
+Applied migrations/001-phase2-erd.sql to the UUID-verified Docker database through
+its container-local administrator. Host connection was restricted to 127.0.0.1:3307.
+The migration adds four ERD tables and five NFR-4 triggers; no existing table ALTER,
+record rewrite, password change or application grant is included. The initial
+postflight needed normalization of MySQL CHECK-expression quote escaping; after
+fixing the verifier, every new definition matched and repeat --apply was a no-op.
+
+Verified nine lowercase InnoDB tables, original relationship FKs, new columns/types,
+nullability/defaults, PKs, indexes, RESTRICT FKs, unique score per Trip, CHECKs and
+trigger bodies. Rollback-only SQL tests passed eight positive checks and sixteen
+expected constraint failures: missing FK targets, direct/empty/partial completion,
+coordinate/speed/score/Boolean ranges, duplicate scores, completed-data mutation,
+historical-link deletion protection and rollback restoration. UTC and millisecond
+precision passed. All nine tables' row-data snapshots matched before/after; no
+fixture remained. Auto-increment sequences may advance and were not reset.
+
+Existing backend regression: 91 passed, 0 failed. Static schema/grant verification
+covers nine tables and 23 existing SQL statements. Compose configuration validation,
+init-hook bash syntax and diff whitespace checks passed. No future Trip/GPS/Score/
+Consent app grants added. Fresh-install mounting/order was inspected and validated,
+not exercised by creating/deleting a volume; no macOS host was available for runtime
+validation. Run the same scripts on macOS Docker Desktop for local acceptance.
+
+NFR-4 database safeguards are implemented, but end-to-end reliability still requires
+the future Trip API to verify the upload manifest, handle retries, commit atomically
+and report saved only after COMMIT. Existing frontend in-memory completion has not
+been rewritten. Report differences and unsettled contracts are in future-schema.md.
