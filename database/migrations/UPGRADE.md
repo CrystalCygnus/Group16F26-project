@@ -64,3 +64,37 @@ before and after approved changes, then regress existing APIs in AB#65.
 
 Potential future changes such as `updated_at`, role checks or active-link generated
 uniqueness are not required for AB#63 and are not included without a data audit.
+
+## V001: Phase 2 ERD upgrade (nine tables)
+
+The Phase 2 report page 19 is now implemented by `001-phase2-erd.sql`, adding only
+trips, tripdata, drivingscores and consentrecords plus five NFR-4 triggers. Previous
+future-schema candidate names are superseded. No existing table/data/grant changes.
+
+From the repository root, with Docker running and backend dependencies installed:
+
+```text
+node database/docker/migrate.cjs
+node database/docker/migrate.cjs --apply
+node database/verification/phase2-erd.test.cjs
+```
+
+First command is read-only preview. Inspect the migration and back up your existing
+Docker data privately before --apply. The runner requires the existing local app
+credentials, forces TCP 127.0.0.1:3307, and matches server UUID against the named
+Docker container before admin DDL through its socket. No Windows 3306 connection.
+Root secret stays inside the container. No account/password/environment changes.
+
+The versioned SQL file is shared with fresh initialization. Repeat --apply verifies
+a complete V001 schema and does nothing. Missing baseline, incompatible FK types,
+partial V001 or structural drift stop rather than silently succeeding. Do not run
+raw SQL on a partially applied database. DDL is not transactional; review metadata
+and prepare a forward-only repair for missing objects if interrupted. Never delete
+existing objects/records, reset counters, disable FKs or destroy a volume.
+
+The test creates only fictional rows inside one transaction and rolls them all back;
+auto-increment counters may advance. It compares all nine tables' data before/after.
+Run tests without other writers so this comparison is meaningful. No future feature
+app grants are added; admin-only schema verification complements the existing
+restricted-account healthcheck. Future APIs need reviewed column grants and the
+contracts documented in ../future-schema.md.

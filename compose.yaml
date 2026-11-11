@@ -15,6 +15,7 @@ services:
       - mysql_data:/var/lib/mysql
       - ./database/init/001-core-tables.sql:/docker-entrypoint-initdb.d/001-core-tables.sql:ro
       - ./database/init/002-parent-invitations.sql:/docker-entrypoint-initdb.d/002-parent-invitations.sql:ro
+      - ./database/migrations/001-phase2-erd.sql:/docker-entrypoint-initdb.d/002-phase2-erd.sql:ro
       - ./database/docker/003-configure-app.sh:/docker-entrypoint-initdb.d/003-configure-app.sh:ro
       - ./database/permissions/002-current-features.sql:/opt/driver-safety/current-features.sql:ro
       - ./database/seeds/001-local-demo.sql:/opt/driver-safety/local-demo.sql:ro

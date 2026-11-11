@@ -20,6 +20,11 @@ SHOW CREATE TABLE driver_monitoring_dev.vehicles;
 SHOW CREATE TABLE driver_monitoring_dev.drivervehicles;
 SHOW CREATE TABLE driver_monitoring_dev.parentdriverlinks;
 SHOW CREATE TABLE driver_monitoring_dev.parentinvitations;
+-- Phase 2 V001: administrator-only until corresponding APIs receive reviewed grants.
+SHOW CREATE TABLE driver_monitoring_dev.trips;
+SHOW CREATE TABLE driver_monitoring_dev.tripdata;
+SHOW CREATE TABLE driver_monitoring_dev.drivingscores;
+SHOW CREATE TABLE driver_monitoring_dev.consentrecords;
 SHOW GRANTS FOR 'vehicle_link_app'@'localhost';
 SELECT user_id, full_name, email, role FROM driver_monitoring_dev.users
 WHERE email IN ('alex.driver@example.test', 'pat.parent@example.test');

@@ -35,6 +35,14 @@ configure_driver_safety_app() {
         echo 'STOP: require five existing tables and no vehicle_link_app account at any Host. Inspect before repair.' >&2
         return 1
     fi
+    if [[ "$mode" == init ]]; then
+        local phase2_count
+        phase2_count="$(docker_process_sql --batch --skip-column-names --execute="SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='driver_monitoring_dev' AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME IN ('trips','tripdata','drivingscores','consentrecords');")"
+        if [[ "$phase2_count" != 4 ]]; then
+            echo 'STOP: fresh installation requires all four Phase 2 tables before app provisioning.' >&2
+            return 1
+        fi
+    fi
     # NO_BACKSLASH_ESCAPES + doubled quotes preserves printable passwords exactly,
     # including quotes/backslashes; neither password nor CREATE is sent as argv.
     escaped_password="${app_password//\'/\'\'}"

@@ -75,3 +75,12 @@ passwords or invitation tokens belong in SQL or documentation.
 Static review is not MySQL execution or proof of live database compatibility.
 Live acceptance still requires an approved separate disposable test instance;
 see verification/RESULTS.md for completed checks and the manual checklist.
+
+## Phase 2 addition
+
+Fresh Docker installations run migrations/001-phase2-erd.sql between the two
+baseline init scripts and app-account provisioning, producing nine business tables.
+The original two baseline files remain unchanged. Existing five-table volumes use
+migrations/UPGRADE.md and the Docker-only migration runner; do not replay these init
+scripts. The earlier five-table descriptions above document the baseline, not the
+full current installation. Future-schema.md records ERD alignment and API decisions.
