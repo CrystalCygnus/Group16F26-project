@@ -36,6 +36,7 @@ The health endpoint confirms HTTP availability only; it does not prove MySQL or 
 | --- | --- | --- |
 | `GET /api/health` | Health check | 200 |
 | `POST /api/register` | Register an account | 201 |
+| `POST /api/login` | Log in and receive a session token | 200 |
 | `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
 | `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
 | `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
@@ -89,6 +90,52 @@ GRANT INSERT (`full_name`, `email`, `password_hash`, `role`)
 ON `driver_monitoring_dev`.`users`
 TO 'vehicle_link_app'@'localhost';
 ```
+
+## Log in
+
+```http
+POST /api/login
+Content-Type: application/json
+
+{"email":"alex@example.test","password":"the-password-from-registration"}
+```
+
+`200` returns the session token once, together with the account:
+
+```json
+{"token":"<43 characters>","expiresInSeconds":604800,"user":{"userId":1,"fullName":"Alex Driver","email":"alex@example.test","role":"Driver"}}
+```
+
+The response is sent with `Cache-Control: no-store`. The app keeps the token and later sends it as
+`Authorization: Bearer <token>`.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Email or password missing. The body is `{"error":…,"fields":{"email":"…"}}`. |
+| 401 | `Incorrect email or password.` The same answer for an unknown email, a wrong password and an account without a usable password hash. |
+| 503 | Safe database failure (no SQL, credentials, hashes or tokens in the response or log). |
+
+How it works:
+
+- The email is trimmed and lower-cased, like registration, then looked up with a parameterised query.
+- The password is checked with `verifyPassword` (scrypt, see `password.js`). When the email is unknown the API still
+  runs one scrypt verification against a decoy hash, so response time does not reveal which emails are registered.
+- A session token is 32 random bytes (base64url, 43 characters). Only its SHA-256 digest is stored in
+  `sessions.token_hash`, the same convention as parent invitations; the plaintext token exists only in this response.
+- Sessions last 7 days (`SESSION_TTL_SECONDS` in `session-token.js`). The expiry is computed by MySQL from its own
+  clock, so the Node and MySQL servers cannot disagree about time zones.
+
+Not included: there is no attempt limit yet, so a client can try passwords as fast as scrypt allows. Add rate limiting
+(per email and per address) before exposing the API beyond local development.
+
+Two manual database steps are needed before this works against the real database. Review and run them as an
+administrator, in this order:
+
+1. `database/sessions.sql` creates the `sessions` table (preflight query first).
+2. `database/login-permissions.sql` grants the restricted account `SELECT` on the five `users` columns the login query
+   reads and `INSERT (user_id, token_hash, expires_at)` on `sessions`.
+
+Until they are run, the endpoint answers `503`.
 
 ## Link Vehicle — AB#28
 
