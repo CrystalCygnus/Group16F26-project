@@ -3,6 +3,7 @@ import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
 import { API_BASE_URL } from '../../config';
+import { buildTripRecord } from '../../lib/tripRecord';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
 const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
@@ -29,6 +30,11 @@ export default function DriverHome() {
   const startedAt = useRef(null);
   const posRef = useRef(null); // latest GPS position from watchPositionAsync
   const posSub = useRef(null);
+  const finishedTrip = useRef(null); // last ended trip, ready for the upload (US-12)
+  const recordsRef = useRef([]); // always the latest samples, even inside async handlers
+  useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
  
   useEffect(() => () => stopRecording(), []);
 
@@ -148,6 +154,13 @@ export default function DriverHome() {
       return;
     }
     stopRecording();
+    finishedTrip.current = buildTripRecord({
+      startTime: startedAt.current,
+      endTime: new Date(), // UC-3: store the end time when End Trip is tapped
+      samples: recordsRef.current,
+    });
+    const t = finishedTrip.current;
+    console.log(`Trip ready for upload: ${t.samples.length} samples, ${t.startTime} -> ${t.endTime}`);
     setLastTrips((prev) => [
       { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: 'Completed' },
       ...prev,
