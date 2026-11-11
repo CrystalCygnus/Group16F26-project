@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
  
-const RECORD_INTERVAL_MS = 20000; // UC-1: record every 20 seconds
+const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
+const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
  
 function formatTime(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -12,29 +13,52 @@ function formatTime(sec) {
 }
  
 export default function DriverHome() {
-  const [screen, setScreen] = useState('home'); // home | active
+  const [screen, setScreen] = useState('home'); // home | consent | active
+  const [consentGiven, setConsentGiven] = useState(false); // UC-12: Driver allowed data collection
+  const [locationDenied, setLocationDenied] = useState(false); // phone location permission was refused
   const [records, setRecords] = useState([]);
   const [lastTrips, setLastTrips] = useState([]);
   const [elapsed, setElapsed] = useState(0);
+  const [gpsLost, setGpsLost] = useState(false);
   const recordTimer = useRef(null);
   const clockTimer = useRef(null);
   const accelRef = useRef({ x: 0, y: 0, z: 0 });
   const accelSub = useRef(null);
   const startedAt = useRef(null);
+  const posRef = useRef(null); // latest GPS position from watchPositionAsync
+  const posSub = useRef(null);
  
   useEffect(() => () => stopRecording(), []);
+
+  // When the Driver comes back from the phone settings, check the permission again
+  // so the warning on the home screen disappears once location is allowed.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', async (state) => {
+      if (state !== 'active') return;
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status === 'granted') setLocationDenied(false);
+    });
+    return () => sub.remove();
+  }, []);
  
-  async function recordOnce() {
-    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+  // Takes one sample from the latest GPS position and accelerometer reading.
+  // A timer calls it once per second, so samples stay evenly spaced even if a GPS fix is slow.
+  function recordOnce() {
+    const pos = posRef.current;
+    // GPS signal lost: no fix yet, or the last fix is too old. Skip this sample and
+    // show a warning; recording resumes by itself when a new fix arrives.
+    const lost = !pos || Date.now() - pos.timestamp > GPS_LOST_AFTER_MS;
+    setGpsLost(lost);
+    if (lost) return;
     const a = accelRef.current;
     setRecords((prev) => [
       {
-        time: new Date().toLocaleTimeString(),
-        // rounded to 2 decimals (~1 km) so screenshots do not show an exact location
-        lat: pos.coords.latitude.toFixed(2),
-        lng: pos.coords.longitude.toFixed(2),
-        speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6).toFixed(1),
-        accel: Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z).toFixed(2),
+        // Stored at full precision so the route can be drawn and the trip scored later.
+        timestamp: new Date().toISOString(),
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        speed: Math.max(0, (pos.coords.speed ?? 0) * 3.6), // km/h
+        accel: Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z), // g
       },
       ...prev,
     ]);
@@ -44,13 +68,38 @@ export default function DriverHome() {
     if (recordTimer.current) clearInterval(recordTimer.current);
     if (clockTimer.current) clearInterval(clockTimer.current);
     if (accelSub.current) accelSub.current.remove();
-    recordTimer.current = clockTimer.current = accelSub.current = null;
+    if (posSub.current) posSub.current.remove();
+    recordTimer.current = clockTimer.current = accelSub.current = posSub.current = null;
+    posRef.current = null;
   }
  
-  // UC-2 Start Trip
+  // UC-2 Start Trip: ask for consent first (UC-12), then start the trip.
+  function onStartTripPress() {
+    if (!consentGiven) {
+      setScreen('consent');
+      return;
+    }
+    startTrip();
+  }
+
+  // UC-12: the Driver allows data collection, then the phone's location prompt opens.
+  function allowConsent() {
+    setConsentGiven(true);
+    setScreen('home');
+    startTrip(); // requests location permission before recording
+  }
+
+  // UC-12: the Driver declines. No trip starts; consent is asked again next time.
+  function declineConsent() {
+    setConsentGiven(false);
+    setScreen('home');
+    Alert.alert('Trip not started', 'A trip can only be recorded after you allow data collection.');
+  }
+
   async function startTrip() {
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') {
+      setLocationDenied(true); // Start Trip stays blocked until location is allowed
       Alert.alert(
         'Location permission needed',
         'Please allow location access in your phone settings to start a trip.',
@@ -58,14 +107,20 @@ export default function DriverHome() {
       );
       return; // trip is not started
     }
+    setLocationDenied(false);
     setRecords([]);
     setElapsed(0);
+    setGpsLost(false);
     startedAt.current = new Date();
     setScreen('active'); // status: In progress
     Accelerometer.setUpdateInterval(1000);
     accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
     clockTimer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
-    await recordOnce();
+    // Keep the latest GPS position in posRef; the timer below samples it every second.
+    posSub.current = await Location.watchPositionAsync(
+      { accuracy: Location.Accuracy.High, timeInterval: RECORD_INTERVAL_MS, distanceInterval: 0 },
+      (pos) => (posRef.current = pos)
+    );
     recordTimer.current = setInterval(recordOnce, RECORD_INTERVAL_MS);
   }
  
@@ -80,19 +135,44 @@ export default function DriverHome() {
     Alert.alert('Trip ended', 'The trip is saved.');
   }
  
+  if (screen === 'consent') {
+    return (
+      <View style={styles.screen}>
+        <Text style={styles.hello}>Before your first trip</Text>
+        <Text style={styles.section}>What we collect</Text>
+        <Text style={styles.consentText}>While a trip is in progress, the app records your GPS position, speed and acceleration.</Text>
+        <Text style={styles.section}>Who can see it</Text>
+        <Text style={styles.consentText}>Only you and the Parents you link to your account.</Text>
+        <Text style={styles.section}>Why</Text>
+        <Text style={styles.consentText}>The data is used to calculate your driving score. Nothing is recorded outside a trip.</Text>
+        <View style={{ flex: 1 }} />
+        <Pressable style={styles.primary} onPress={allowConsent}>
+          <Text style={styles.primaryText}>Allow</Text>
+        </Pressable>
+        <Pressable style={styles.secondary} onPress={declineConsent}>
+          <Text style={styles.secondaryText}>Decline</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   if (screen === 'active') {
     const latest = records[0];
     return (
       <View style={styles.screen}>
         <Text style={styles.status}>Trip status: In progress</Text>
+        {gpsLost && (
+          <Text style={styles.warning}>GPS signal lost. Recording will resume when the signal returns.</Text>
+        )}
         <View style={[styles.box, styles.map]}>
           <Text style={styles.boxLabel}>Live Map</Text>
-          {latest && <Text style={styles.boxSmall}>GPS {latest.lat}, {latest.lng}</Text>}
+          {/* shown rounded to 2 decimals (~1 km) so screenshots do not show an exact location */}
+          {latest && <Text style={styles.boxSmall}>GPS {latest.lat.toFixed(2)}, {latest.lng.toFixed(2)}</Text>}
         </View>
         <View style={styles.row}>
           <View style={[styles.box, styles.tile]}>
             <Text style={styles.boxSmall}>Speed</Text>
-            <Text style={styles.tileValue}>{latest ? latest.speed : '0.0'} km/h</Text>
+            <Text style={styles.tileValue}>{latest ? latest.speed.toFixed(1) : '0.0'} km/h</Text>
           </View>
           <View style={[styles.box, styles.tile]}>
             <Text style={styles.boxSmall}>Time</Text>
@@ -101,9 +181,9 @@ export default function DriverHome() {
         </View>
         <Text style={styles.section}>Details ({records.length} records)</Text>
         <ScrollView style={{ flex: 1 }}>
-          {records.map((r, i) => (
+          {records.slice(0, 50).map((r, i) => (
             <Text key={i} style={styles.detail}>
-              {r.time}  ·  {r.speed} km/h  ·  {r.accel} g
+              {new Date(r.timestamp).toLocaleTimeString()}  ·  {r.speed.toFixed(1)} km/h  ·  {r.accel.toFixed(2)} g
             </Text>
           ))}
         </ScrollView>
@@ -124,7 +204,15 @@ export default function DriverHome() {
       <View style={[styles.box, styles.vehicle]}>
         <Text style={styles.boxSmall}>Vehicle: not linked</Text>
       </View>
-      <Pressable style={styles.primary} onPress={startTrip}>
+      {locationDenied && (
+        <View style={styles.warningBox}>
+          <Text style={styles.warningText}>Location access is off. Allow it in your phone settings to start a trip.</Text>
+          <Pressable onPress={() => Linking.openSettings()}>
+            <Text style={styles.warningLink}>Open Settings</Text>
+          </Pressable>
+        </View>
+      )}
+      <Pressable style={styles.primary} onPress={onStartTripPress}>
         <Text style={styles.primaryText}>Start Trip</Text>
       </Pressable>
       <Text style={styles.section}>Last Trips</Text>
@@ -143,6 +231,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff', paddingTop: 64, paddingHorizontal: 20, paddingBottom: 32 },
   hello: { fontSize: 24, fontWeight: '600', color: '#111', marginBottom: 16 },
   status: { fontSize: 14, color: '#2E7D32', fontWeight: '600', marginBottom: 12 },
+  warning: { fontSize: 14, color: '#B91C1C', fontWeight: '600', backgroundColor: '#FEE2E2', padding: 10, borderRadius: 6, marginBottom: 12 },
   box: { backgroundColor: '#E5E7EB', borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
   score: { height: 140, marginBottom: 14 },
   vehicle: { height: 50, alignItems: 'flex-start', paddingHorizontal: 14, marginBottom: 14 },
@@ -154,6 +243,12 @@ const styles = StyleSheet.create({
   tileValue: { fontSize: 22, fontWeight: '700', color: '#111', marginTop: 4 },
   primary: { backgroundColor: '#111', borderRadius: 6, paddingVertical: 16, alignItems: 'center', marginVertical: 12 },
   primaryText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  warningBox: { backgroundColor: '#FEE2E2', borderRadius: 6, padding: 12, marginBottom: 4 },
+  warningText: { fontSize: 14, color: '#B91C1C', marginBottom: 6 },
+  warningLink: { fontSize: 14, color: '#B91C1C', fontWeight: '700', textDecorationLine: 'underline' },
+  secondary: { borderWidth: 1, borderColor: '#111', borderRadius: 6, paddingVertical: 16, alignItems: 'center' },
+  secondaryText: { color: '#111', fontSize: 16, fontWeight: '700' },
+  consentText: { fontSize: 15, color: '#374151', lineHeight: 22, marginBottom: 8 },
   section: { fontSize: 15, fontWeight: '600', color: '#111', marginTop: 8, marginBottom: 8 },
   detail: { fontSize: 13, color: '#374151', marginBottom: 6 },
   tripRow: { borderWidth: 1, borderColor: '#111', borderRadius: 6, padding: 12, marginBottom: 8 },
