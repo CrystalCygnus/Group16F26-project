@@ -1,8 +1,9 @@
 # Driver Safety Backend
 
 Node.js, Express and MySQL backend for vehicle linking, vehicle unlinking and parent invitations.
-Authentication is not implemented yet: every `driverId` supplied by a request is development-only and must not be
-treated as a verified identity.
+Log in issues session tokens and `GET /api/me` shows how to protect a route with them, but the vehicle-link and parent
+invitation routes are **not** behind authentication yet: every `driverId` they receive is development-only and must not
+be treated as a verified identity.
 
 ## Local configuration
 
@@ -37,6 +38,7 @@ The health endpoint confirms HTTP availability only; it does not prove MySQL or 
 | `GET /api/health` | Health check | 200 |
 | `POST /api/register` | Register an account | 201 |
 | `POST /api/login` | Log in and receive a session token | 200 |
+| `GET /api/me` | The account behind the session token | 200 |
 | `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
 | `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
 | `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
@@ -136,6 +138,36 @@ administrator, in this order:
    reads and `INSERT (user_id, token_hash, expires_at)` on `sessions`.
 
 Until they are run, the endpoint answers `503`.
+
+## Authentication middleware and `GET /api/me`
+
+Authenticated requests send the token from log in as `Authorization: Bearer <token>`.
+
+```http
+GET /api/me
+Authorization: Bearer <token>
+```
+
+`200` returns `{"user":{"userId":…,"fullName":…,"email":…,"role":…}}` (with `Cache-Control: no-store`).
+
+| Status | Meaning |
+| --- | --- |
+| 401 | `Log in to continue.` with `WWW-Authenticate: Bearer`. The same answer for a missing header, a malformed token, an unknown token, an expired session and a revoked session. |
+| 503 | Safe database failure (the Authorization header, token and SQL are never logged). |
+
+`auth.js` exports two Express middlewares:
+
+- `createAuthMiddleware({ getPool })` hashes the presented token (SHA-256), finds an unrevoked, unexpired session with a
+  parameterised query joined to `users`, and sets `req.auth = { sessionId, user }`.
+- `requireRole('Driver')` (placed after it) answers `403` unless `req.auth.user.role` is one of the listed roles.
+
+Use them like this: `app.get('/api/driver/...', requireLogin, requireRole('Driver'), handler)`.
+
+The existing vehicle-link and parent-invitation routes are intentionally left as they are: protecting them means
+deciding that the authenticated user, not a caller-supplied `driverId`, owns the request, which changes their contract.
+
+Run `database/auth-permissions.sql` (manually, as an administrator, after `login-permissions.sql`) so the restricted
+account can `SELECT` the session columns the middleware reads. Until then the middleware answers `503`.
 
 ## Link Vehicle — AB#28
 

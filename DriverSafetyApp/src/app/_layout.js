@@ -1,10 +1,60 @@
-import { Stack } from 'expo-router';
+import { useEffect } from 'react';
+import { SplashScreen, Stack } from 'expo-router';
+import { AuthProvider, useAuth } from '../lib/AuthContext';
+import { homeRouteForRole } from '../lib/roles';
+
+// Keep the splash screen up until the stored session has been read, so the person never
+// sees a flash of the wrong screen.
+SplashScreen.preventAutoHideAsync();
+
+function SplashScreenController() {
+  const { status } = useAuth();
+  useEffect(() => {
+    if (status !== 'loading') SplashScreen.hide();
+  }, [status]);
+  return null;
+}
+
+// Route guards (Expo Router Stack.Protected). A guard that turns false takes its screens
+// out of reach: someone on them is sent to its redirectTo and their history is removed.
+//   signed out -> Welcome, Log in, Create account
+//   Driver     -> the Driver home only
+//   Parent     -> the Parent home only
+// So a successful login lands on the role's own home, opening the app with a stored
+// session skips the Welcome screen, a Driver cannot open the Parent screen (or the
+// reverse), and losing the session always ends on the login screen.
+// Every guard names its destination instead of relying on "the first available screen".
+// Guards only steer the UI: the server must still check the token and role (backend/auth.js).
+function RootNavigator() {
+  const { status, role } = useAuth();
+  // null without a session, and for a role the app has no home screen for.
+  const home = homeRouteForRole(role);
+  const signedIn = status === 'signedIn' && home !== null;
+  const elsewhere = home ?? '/login'; // where someone without access to a signed-in screen goes
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={!signedIn} redirectTo={home ?? '/'}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="login" options={{ headerShown: true, title: 'Log in' }} />
+        <Stack.Screen name="register" options={{ headerShown: true, title: 'Create account' }} />
+      </Stack.Protected>
+
+      <Stack.Protected guard={signedIn && role === 'Driver'} redirectTo={elsewhere}>
+        <Stack.Screen name="driver/index" />
+      </Stack.Protected>
+      <Stack.Protected guard={signedIn && role === 'Parent'} redirectTo={elsewhere}>
+        <Stack.Screen name="parent/index" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
 
 export default function RootLayout() {
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="login" options={{ headerShown: true, title: 'Log in' }} />
-      <Stack.Screen name="register" options={{ headerShown: true, title: 'Create account' }} />
-    </Stack>
+    <AuthProvider>
+      <SplashScreenController />
+      <RootNavigator />
+    </AuthProvider>
   );
 }

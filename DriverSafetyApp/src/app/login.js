@@ -1,15 +1,18 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import FormField from '../components/FormField';
 import PrimaryButton from '../components/PrimaryButton';
 import { API_BASE_URL } from '../config';
+import { useAuth } from '../lib/AuthContext';
 import { homeRouteForRole } from '../lib/roles';
 import { submitLogin, validateLoginForm } from '../lib/login';
 import { colors } from '../theme';
 
 export default function Login() {
-  const router = useRouter();
+  const { signIn } = useAuth();
+  // Set by the registration screen after a successful sign-up.
+  const { registered } = useLocalSearchParams();
   const [values, setValues] = useState({ email: '', password: '' });
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -34,8 +37,18 @@ export default function Login() {
     const result = await submitLogin(values, { baseUrl: API_BASE_URL });
     setSubmitting(false);
     if (result.ok) {
-      // replace, not push: Back must not return to the login form.
-      router.replace(homeRouteForRole(result.user.role) ?? '/');
+      if (homeRouteForRole(result.user.role) === null) {
+        // Roles are free text in the database; only Driver and Parent have screens.
+        setFormError('This account type cannot use the app yet.');
+        return;
+      }
+      try {
+        // Keeps the session on the device and in memory. The route guards in app/_layout.js
+        // then take the person off this screen and on to the home screen for their role.
+        await signIn({ token: result.token, user: result.user });
+      } catch {
+        setFormError('The server sent an unexpected answer. Please try again.');
+      }
       return;
     }
     setErrors(result.fields);
@@ -45,6 +58,11 @@ export default function Login() {
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {registered && !formError ? (
+          <View accessibilityRole="alert" style={styles.notice}>
+            <Text style={styles.noticeText}>Account created. Log in to continue.</Text>
+          </View>
+        ) : null}
         {formError ? (
           <View accessibilityRole="alert" style={styles.banner}>
             <Text style={styles.bannerText}>{formError}</Text>
@@ -75,4 +93,6 @@ const styles = StyleSheet.create({
   content: { padding: 20, paddingBottom: 40 },
   banner: { backgroundColor: colors.errorBackground, borderRadius: 6, padding: 12, marginBottom: 16 },
   bannerText: { color: colors.error, fontSize: 14 },
+  notice: { backgroundColor: colors.successBackground, borderRadius: 6, padding: 12, marginBottom: 16 },
+  noticeText: { color: colors.success, fontSize: 14 },
 });

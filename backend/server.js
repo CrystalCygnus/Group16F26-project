@@ -8,15 +8,18 @@ const { createSmtpTransport } = require('./smtp-transport');
 const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostics');
 const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
+const { createAuthMiddleware } = require('./auth');
 
 const PORT = process.env.PORT || 3000;
 
-// Authentication/authorization is unfinished: driverId is still supplied by the caller.
+// Log in issues session tokens and createAuthMiddleware verifies them (see /api/me), but the vehicle-link
+// and parent-invitation routes below are not behind it yet: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow, registration, login } = {}) {
+function createApp({ parentInvitationWorkflow, registration, login, authenticate } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
   const loginUser = login || createLoginService({ getPool });
+  const requireLogin = authenticate || createAuthMiddleware({ getPool });
   const repository = createParentInvitationRepository(getPool);
   const invitationWorkflow = parentInvitationWorkflow || createParentInvitationWorkflow({
     repository,
@@ -62,6 +65,12 @@ function createApp({ parentInvitationWorkflow, registration, login } = {}) {
       console.error('Login failed:', safeDatabaseError(error));
       return res.status(503).json({ error: 'Log in is temporarily unavailable.' });
     }
+  });
+
+  // First route behind the auth middleware: who is this token for? The app calls it on
+  // start-up to learn the current role and to find out whether a stored token still works.
+  app.get('/api/me', requireLogin, (req, res) => {
+    res.json({ user: req.auth.user });
   });
 
   app.post('/api/vehicle-links', async (req, res) => {
