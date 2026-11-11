@@ -7,6 +7,7 @@ import RolePicker from '../components/RolePicker';
 import { API_BASE_URL } from '../config';
 import { ROLES, homeRouteForRole } from '../lib/roles';
 import { submitRegistration, validateRegistrationForm } from '../lib/registration';
+import { setCurrentUser } from '../lib/session';
 import { colors } from '../theme';
 
 export default function Register() {
@@ -35,6 +36,7 @@ export default function Register() {
     const result = await submitRegistration(values, { baseUrl: API_BASE_URL });
     setSubmitting(false);
     if (result.ok) {
+      setCurrentUser(result.user); // remembered for this session (e.g. saving consent)
       // replace, not push: Back must not return to a filled-in registration form.
       router.replace(homeRouteForRole(result.user.role) ?? '/');
       return;

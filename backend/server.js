@@ -8,6 +8,7 @@ const { createInvitationEmailService } = require('./parent-invitation-email');
 const { createSmtpTransport } = require('./smtp-transport');
 const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostics');
 const { createRegistrationService } = require('./registration');
+const { recordConsent, getLatestConsent } = require('./consent');
 
 const PORT = process.env.PORT || 3000;
 
@@ -61,6 +62,31 @@ function createApp({ parentInvitationWorkflow, registration,
       // Never log the request body, SQL text or hashes: only validated error metadata.
       console.error('Registration failed:', safeDatabaseError(error));
       return res.status(503).json({ error: 'Registration is temporarily unavailable.' });
+    }
+  });
+
+  // UC-12: save the Driver's Allow / Decline decision (driverId supplied by the caller until auth exists).
+  app.post('/api/consents', async (req, res) => {
+    try {
+      const consent = await recordConsent(getPool(), req.body);
+      return res.status(201).json({ consent });
+    } catch (error) {
+      if ([400, 404, 422].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Saving consent failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Saving consent is temporarily unavailable.' });
+    }
+  });
+
+  // UC-12: checked before each trip. consent is null when the Driver has never answered.
+  app.get('/api/consents/latest', async (req, res) => {
+    const driverId = /^[1-9]\d{0,9}$/.test(String(req.query.driverId)) ? Number(req.query.driverId) : NaN;
+    try {
+      const consent = await getLatestConsent(getPool(), driverId, req.query.consentType);
+      return res.json({ consent });
+    } catch (error) {
+      if (error.status === 400) return res.status(400).json({ error: error.message });
+      console.error('Reading consent failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Reading consent is temporarily unavailable.' });
     }
   });
 

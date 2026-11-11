@@ -32,7 +32,7 @@ for (const [, specs, table] of sql.matchAll(/GRANT\s+([\s\S]*?)\s+ON\s+`driver_m
 let queries = 0;
 const need = (table, op, col) => assert(granted.has(`${table}:${op}:${col}`), `missing ${table}:${op}:${col}`);
 // Scoped parser for current simple single-table queries; reject unsupported forms.
-for (const file of ['vehicle-links.js', 'parent-invitation-repository.js', 'registration.js', 'verify-vehicle-link.js']) {
+for (const file of ['vehicle-links.js', 'parent-invitation-repository.js', 'registration.js', 'verify-vehicle-link.js', 'consent.js']) {
   const source = read('backend/' + file);
   for (const [, , raw] of source.matchAll(/(?:execute|query)\(\s*(['"`])([\s\S]*?)\1/g)) {
     queries++;

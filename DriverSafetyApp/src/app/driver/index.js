@@ -4,6 +4,8 @@ import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
 import { API_BASE_URL } from '../../config';
 import { buildTripRecord } from '../../lib/tripRecord';
+import { fetchLatestConsent, saveConsent } from '../../lib/consentApi';
+import { getCurrentUser } from '../../lib/session';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
 const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
@@ -17,7 +19,6 @@ function formatTime(sec) {
  
 export default function DriverHome() {
   const [screen, setScreen] = useState('home'); // home | consent | active
-  const [consentGiven, setConsentGiven] = useState(false); // UC-12: Driver allowed data collection
   const [locationDenied, setLocationDenied] = useState(false); // phone location permission was refused
   const [records, setRecords] = useState([]);
   const [lastTrips, setLastTrips] = useState([]);
@@ -81,27 +82,48 @@ export default function DriverHome() {
     posRef.current = null;
   }
  
-  // UC-2 Start Trip: ask for consent first (UC-12), then start the trip.
-  function onStartTripPress() {
-    if (!consentGiven) {
+  // UC-2 Start Trip: check the Driver's saved consent first (UC-12), then start the trip.
+  // Consent is read from the server before each trip, so a Decline is asked again next time.
+  async function onStartTripPress() {
+    const user = getCurrentUser();
+    if (!user) {
+      Alert.alert('Not signed in', 'Please create an account or log in before starting a trip.');
+      return;
+    }
+    const latest = await fetchLatestConsent(API_BASE_URL, user.userId);
+    if (!latest.ok) {
+      Alert.alert('Trip not started', latest.message);
+      return;
+    }
+    if (latest.consentGiven !== true) {
       setScreen('consent');
       return;
     }
     startTrip();
   }
 
-  // UC-12: the Driver allows data collection, then the phone's location prompt opens.
-  function allowConsent() {
-    setConsentGiven(true);
+  // UC-12: the Driver allows data collection. The decision is saved on the server,
+  // then the phone's location prompt opens.
+  async function allowConsent() {
+    const saved = await saveConsent(API_BASE_URL, getCurrentUser()?.userId, true);
+    if (!saved.ok) {
+      Alert.alert('Consent not saved', saved.message);
+      return; // stay on the consent screen so the Driver can try again
+    }
     setScreen('home');
     startTrip(); // requests location permission before recording
   }
 
-  // UC-12: the Driver declines. No trip starts; consent is asked again next time.
-  function declineConsent() {
-    setConsentGiven(false);
+  // UC-12: the Driver declines. The decision is saved and no trip starts.
+  async function declineConsent() {
+    const saved = await saveConsent(API_BASE_URL, getCurrentUser()?.userId, false);
     setScreen('home');
-    Alert.alert('Trip not started', 'A trip can only be recorded after you allow data collection.');
+    Alert.alert(
+      'Trip not started',
+      saved.ok
+        ? 'A trip can only be recorded after you allow data collection.'
+        : `A trip can only be recorded after you allow data collection. (${saved.message})`
+    );
   }
 
   async function startTrip() {

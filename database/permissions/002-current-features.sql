@@ -37,4 +37,10 @@ GRANT SELECT (`invitation_id`, `driver_id`, `parent_email`, `status`, `sent_at`,
       UPDATE (`token_hash`, `expires_at`, `sent_at`, `status`, `accepted_at`)
 ON `driver_monitoring_dev`.`parentinvitations` TO 'vehicle_link_app'@'localhost';
 
+-- consent.js (UC-12): save each Allow/Decline and read the latest decision.
+-- recorded_at and consent_id use database defaults; no UPDATE or DELETE (history is kept).
+GRANT SELECT (`consent_id`, `driver_id`, `consent_type`, `consent_given`, `recorded_at`),
+      INSERT (`driver_id`, `consent_type`, `consent_given`)
+ON `driver_monitoring_dev`.`consentrecords` TO 'vehicle_link_app'@'localhost';
+
 SHOW GRANTS FOR 'vehicle_link_app'@'localhost';
