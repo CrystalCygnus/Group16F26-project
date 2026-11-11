@@ -249,3 +249,51 @@ at exactly 86400 seconds from creation to expiry, with Mailtrap acceptance. All
 66 automated tests pass. The older integration record below/linked above remains
 historical evidence; old invitation #1 is intentionally unchanged. Restart any
 running host backend to use the corrected Date conversion and UTC sessions.
+
+## Registration permissions on Windows and macOS Docker
+
+The canonical current-feature grants now include only
+`INSERT(full_name,email,password_hash,role)` on users for registration. IDs and
+created_at use database defaults; password SELECT and profile UPDATE are not needed.
+The old registration-permissions.sql is a non-executing compatibility notice.
+Fresh empty-volume initialization already reads the canonical bind-mounted grant
+file and translates localhost to `%`, so no second initialization SQL is needed.
+This path is the same on Windows and macOS Docker Desktop Linux containers.
+
+For an EXISTING volume, do not rerun account creation or init DDL. Use the container
+administrator command below (identical in PowerShell and macOS Terminal), enter the
+existing root password privately, and inspect identity/grants before applying:
+
+```text
+docker compose --env-file .env.docker exec mysql mysql -uroot -p driver_monitoring_dev
+```
+
+```sql
+SELECT VERSION(), @@server_uuid, DATABASE();
+SHOW GRANTS FOR 'vehicle_link_app'@'%';
+GRANT INSERT (full_name, email, password_hash, role)
+ON driver_monitoring_dev.users TO 'vehicle_link_app'@'%';
+SHOW GRANTS FOR 'vehicle_link_app'@'%';
+```
+
+The socket belongs to the selected Docker container, never the Windows server.
+Host backend/Workbench connections must use 127.0.0.1:3307 and match this server
+UUID. Reconnect the backend after the grant. This additive GRANT is repeatable;
+it neither replaces existing privileges nor changes passwords or rows. Do not
+apply optional future-auth grants merely to enable registration.
+
+On macOS, use the same .env.docker paths and locally protected existing secret
+files, and the same compose config/up/ps commands above. For a host backend shell,
+use `export DB_HOST=127.0.0.1 DB_PORT=3307 DB_NAME=driver_monitoring_dev
+DB_USER=vehicle_link_app` (on one line), obtain DB_PASSWORD privately from the local
+app secret, then `cd backend && npm ci && npm test && npm start`. Do not overwrite
+existing configuration or secrets. Windows uses the PowerShell instructions above.
+
+Future Trip/GPS/Score migrations are design proposals only; see ../future-schema.md.
+Existing volumes need a separate explicitly invoked migration runner, with version,
+checksum, target preflight and postflight checks. Restarting/updating an image does
+not apply new init SQL to populated volumes. Fresh installations should run the
+same approved migration sequence after the five-table baseline, then apply grants.
+No migration runner or new feature table is introduced by this permission fix.
+Never delete/reset volumes, disable foreign keys, or replay baseline CREATE scripts
+against populated databases. Keep scripts LF-encoded on both operating systems.

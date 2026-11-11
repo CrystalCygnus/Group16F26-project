@@ -8,7 +8,9 @@ SHOW GRANTS FOR 'vehicle_link_app'@'localhost';
 -- vehicle-links.js and parent-invitation-repository.js: driver locks and email lookup.
 -- Retain UPDATE(user_id) for SELECT ... FOR UPDATE compatibility; API does not
 -- modify user_id. Column grants cannot restrict this privilege to locking alone.
-GRANT SELECT (`user_id`, `role`, `email`), UPDATE (`user_id`)
+-- Registration uses defaults for user_id/created_at; no password SELECT needed.
+GRANT SELECT (`user_id`, `role`, `email`),
+      INSERT (`full_name`, `email`, `password_hash`, `role`), UPDATE (`user_id`)
 ON `driver_monitoring_dev`.`users` TO 'vehicle_link_app'@'localhost';
 
 -- Vehicle existence check / FOR SHARE.

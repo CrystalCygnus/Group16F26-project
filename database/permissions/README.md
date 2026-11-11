@@ -16,7 +16,7 @@ Node.js. Never run every SQL file recursively. Stop on the first error.
    password, use Workbench Users and Privileges locally instead; never edit the
    tracked SQL to contain it. Do not change authentication plugins for convenience.
 3. Run `002-current-features.sql` as administrator. Review before/after SHOW GRANTS.
-4. Optionally run `003-future-auth.sql` only when preparing registration/login.
+4. Optionally run `003-future-auth.sql` only when preparing login. Registration is in 002.
 5. Optional fictional seed is run as administrator, not the application account.
 6. Reconnect the backend after grants; existing pooled sessions can retain privilege
    state. See ../verification/RESULTS.md for outstanding live API/Mailtrap checks.
@@ -40,20 +40,20 @@ pre-existing excessive grants; report any such grants for separate review.
 
 | Table | SELECT columns | INSERT columns | UPDATE columns |
 | --- | --- | --- | --- |
-| users | user_id, role, email | none | user_id |
+| users | user_id, role, email | full_name, email, password_hash, role | user_id |
 | vehicles | vehicle_id | none | none |
 | drivervehicles | link_id, driver_id, vehicle_id, unlinked_at | driver_id, vehicle_id | unlinked_at |
-| parentdriverlinks | parent_driver_link_id, parent_id, driver_id | none | none |
-| parentinvitations | invitation_id, driver_id, parent_email, status, sent_at | driver_id, parent_email, token_hash, status, consent_given_at, expires_at | token_hash, expires_at, sent_at |
+| parentdriverlinks | parent_driver_link_id, parent_id, driver_id | parent_id, driver_id | none |
+| parentinvitations | invitation_id, driver_id, parent_email, status, sent_at, token_hash, expires_at, accepted_at | driver_id, parent_email, token_hash, status, consent_given_at, expires_at | token_hash, expires_at, sent_at, status, accepted_at |
 
-Derived from backend/vehicle-links.js, parent-invitation-repository.js,
+Derived from backend/registration.js, vehicle-links.js, parent-invitation-repository.js,
 verify-vehicle-link.js and diagnose-db.js, including predicates and locking reads.
 UPDATE(user_id) preserves the legacy locking compatibility grant. It is a real
 column update privilege, not a lock-only capability; the current APIs do not write
 that column. Existing FKs further restrict changes to referenced IDs.
 
 Optional authentication grants add SELECT(full_name, password_hash, created_at)
-and INSERT(full_name, email, password_hash, role). Existing user read privileges
+and repeat the existing registration INSERT grants. Existing user read privileges
 are repeated explicitly. Default created_at and generated user_id need no INSERT
 grant. No profile-update permission is added. Authentication must use explicit
 column lists, secure application-generated hashes and exact Driver/Parent roles.
@@ -61,8 +61,8 @@ column lists, secure application-generated hashes and exact Driver/Parent roles.
 No table/global grants, ALL PRIVILEGES, DELETE, schema DDL or GRANT OPTION are
 assigned to the application. CREATE USER is administrator provisioning only.
 No extra privileges are needed for BEGIN/COMMIT/ROLLBACK. No FLUSH PRIVILEGES is
-needed after supported account/GRANT statements. No invitation hash read access,
-Parent-link insertion or invitation acceptance update is granted.
+needed after supported account/GRANT statements. Invitation acceptance grants are
+included; login password-hash reads remain optional.
 
 ## Verification (run manually; not executed by AB#64)
 
@@ -109,6 +109,11 @@ The following now contain notices only, after checking grant coverage:
 - database/app-user.sql -> 001 account procedure + 002 grants.
 - database/034-parent-invitations-permissions.sql -> 002 grants.
 - backend/unlink-permissions.sql -> 002 grants.
+- database/registration-permissions.sql -> 002 grants, including Docker initialization.
+
+This page's localhost instructions are for native installations. Docker uses the
+existing `vehicle_link_app@%` account; see ../docker/README.md. Never apply the
+localhost target unchanged to Docker or create a second app account to fix grants.
 
 The former Task #37 grant snippets in backend/README.md are covered by 002 as well.
 They are not a separate required step. Use this
