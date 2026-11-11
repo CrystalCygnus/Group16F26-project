@@ -20,17 +20,19 @@ GRANT SELECT (`link_id`, `driver_id`, `vehicle_id`, `unlinked_at`),
       INSERT (`driver_id`, `vehicle_id`), UPDATE (`unlinked_at`)
 ON `driver_monitoring_dev`.`drivervehicles` TO 'vehicle_link_app'@'localhost';
 
--- Already-linked Parent detection only; acceptance API is not implemented.
-GRANT SELECT (`parent_driver_link_id`, `parent_id`, `driver_id`)
+-- Invitation acceptance creates a unique Parent-Driver association.
+GRANT SELECT (`parent_driver_link_id`, `parent_id`, `driver_id`),
+      INSERT (`parent_id`, `driver_id`)
 ON `driver_monitoring_dev`.`parentdriverlinks` TO 'vehicle_link_app'@'localhost';
 
 -- SELECT includes WHERE columns, not just returned columns.
 -- Includes Task #37 sent_at reads and digest/expiry rotation + delivery status.
--- No token_hash SELECT, no acceptance/status UPDATE and no generated-column writes.
-GRANT SELECT (`invitation_id`, `driver_id`, `parent_email`, `status`, `sent_at`),
+-- Acceptance reads the digest/expiry and updates status atomically; no generated-column writes.
+GRANT SELECT (`invitation_id`, `driver_id`, `parent_email`, `status`, `sent_at`,
+              `token_hash`, `expires_at`, `accepted_at`),
       INSERT (`driver_id`, `parent_email`, `token_hash`, `status`,
               `consent_given_at`, `expires_at`),
-      UPDATE (`token_hash`, `expires_at`, `sent_at`)
+      UPDATE (`token_hash`, `expires_at`, `sent_at`, `status`, `accepted_at`)
 ON `driver_monitoring_dev`.`parentinvitations` TO 'vehicle_link_app'@'localhost';
 
 SHOW GRANTS FOR 'vehicle_link_app'@'localhost';

@@ -270,7 +270,7 @@ the returned IDs. Refresh queries after each request:
   unchanged. Re-link after unlink may create a new association ID.
 - Invitation creates a Pending row; expiry should be roughly 24 hours after issue.
   After SMTP acceptance sent_at is populated, while accepted_at remains NULL.
-  No acceptance page/API exists. Never select or display token_hash for evidence.
+  Acceptance API is described below; no acceptance page exists. Never display token_hash for evidence.
 - In your Mailtrap **Email Sandbox inbox**, check recipient, subject and message.
   The email contains a live invitation link; do not copy it into test evidence.
   Sandbox acceptance does not mean real-world delivery or Parent acceptance.
@@ -280,8 +280,73 @@ the returned IDs. Refresh queries after each request:
 
 All writers use Driver-first transaction locking. Active driver/vehicle uniqueness
 is application-enforced, not a database unique pair constraint. parentdriverlinks
-supports duplicate-parent detection but invitation acceptance is not implemented.
+enforces unique Parent-Driver pairs for invitation acceptance.
 Invitation consent_given_at is not a complete location-consent history.
+
+### Accepting a Parent invitation (Tasks #39 / #40)
+
+`POST /api/parent-invitations/accept` takes JSON `{ "token": "<email token>" }`.
+Success is HTTP 200 with `{ invitation: { invitationId, status: "Accepted" },
+link: { parentDriverLinkId, parentId, driverId } }`. Errors retain `{ error }`:
+400 invalid/revoked token, 401 no authenticated identity, 403 wrong/invalid Parent,
+409 already accepted/already linked, 410 expired, 422 invalid Driver, 503 database failure.
+
+Authentication is not implemented in this repository. The default server therefore
+returns 401 without database access. `createApp({ resolveAuthenticatedUser })` is a
+server-side integration boundary for future authentication: it must verify the
+session/access token and return `{ userId }`, or null. Never implement it by trusting
+body IDs, unverified headers or decoded-but-unverified tokens. Email possession alone
+does not authenticate the accepting account. Tests inject a trusted identity only.
+
+The transaction locks the Driver, validates/locks the Parent and invitation, checks
+the existing relationship, conditionally marks the invitation Accepted using the
+database UTC clock, inserts the unique pair, and commits. Failure rolls everything
+back. Expiry is exclusive (`expires_at > CURRENT_TIMESTAMP`); the existing 24-hour
+issuance lifetime is unchanged. The schema has no inactive-link flag: every existing
+pair counts as linked. No migration or record rewrite is necessary.
+
+Apply the reviewed additive grants in `database/permissions/002-current-features.sql`
+through a Docker database administrator before enabling acceptance. Current application
+credentials may lack token/expiry reads, status updates and association inserts.
+Do not run initialization SQL on an existing database.
+
+PowerShell, from the repository root (explicitly targets Docker, never host port 3306):
+
+```powershell
+Set-Location backend
+npm.cmd test
+$env:DB_HOST = '127.0.0.1'
+$env:DB_PORT = '3307'
+$env:DB_NAME = 'driver_monitoring_dev'
+npm.cmd start
+```
+
+In a second terminal, verify the unauthenticated API rejects spoofed IDs:
+
+```powershell
+curl.exe -i -X POST http://127.0.0.1:3000/api/parent-invitations/accept -H "Content-Type: application/json" --data-raw '{\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"parentId\":2}'
+```
+
+Expected: 401. Successful HTTP acceptance requires the authentication integration
+above, a real token from the sandbox, and its intended registered Parent. There is
+deliberately no development identity bypass. Automated acceptance tests exercise the
+service, transaction SQL, HTTP mapping and simulated concurrent lock ordering.
+
+Run the opt-in real Docker integration check from the repository root:
+
+```powershell
+node backend/verify-parent-invitation-acceptance.js
+```
+
+This requires the running `driver-safety-db-mysql-1` container and its existing root
+secret for fixture setup/cleanup. Repository operations use the restricted app pool
+on 127.0.0.1:3307; a server UUID check confirms the Docker target before writes.
+It creates uniquely named fictional accounts, verifies commit, real concurrency,
+duplicate protection, rollback after a real MySQL constraint error, expiry and UTC,
+then deletes only its fixtures and compares existing-row snapshots. It does not call
+SMTP or expose an HTTP endpoint. Run without other writers so the preservation
+comparison is meaningful. Auto-increment counters can advance; they are not reset.
+See `database/docker/INTEGRATION-RESULTS.md` for the verified permission update.
 
 ## Troubleshooting
 
