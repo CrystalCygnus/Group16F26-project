@@ -1,0 +1,4 @@
+This folder is for the diagrams and presentation work required in phase-3.
+This can be moved elsewhere but I feel it's better to have everything in one spot.
+
+Accidentally merged directly to main, there were no code changes but the commit that should be on this branch is just in main.
