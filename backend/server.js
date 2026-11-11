@@ -9,14 +9,15 @@ const { createSmtpTransport } = require('./smtp-transport');
 const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostics');
 const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
-const { createAuthMiddleware } = require('./auth');
+const { createAuthMiddleware, requireRole } = require('./auth');
+const { recordConsent, getLatestConsent } = require('./consent');
 
 const PORT = process.env.PORT || 3000;
 
 // Log in issues session tokens and createAuthMiddleware verifies them (see /api/me), but the vehicle-link
 // and parent-invitation routes below are not behind it yet: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow, registration,
+function createApp({ parentInvitationWorkflow, registration, login, authenticate,
   resolveAuthenticatedUser = async () => null, parentInvitationAcceptance } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
@@ -90,6 +91,30 @@ function createApp({ parentInvitationWorkflow, registration,
   // start-up to learn the current role and to find out whether a stored token still works.
   app.get('/api/me', requireLogin, (req, res) => {
     res.json({ user: req.auth.user });
+  });
+
+  // UC-12: save the signed-in Driver's Allow / Decline decision.
+  app.post('/api/consents', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const consent = await recordConsent(getPool(), { ...req.body, driverId: req.auth.user.userId });
+      return res.status(201).json({ consent });
+    } catch (error) {
+      if ([400, 404, 422].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Saving consent failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Saving consent is temporarily unavailable.' });
+    }
+  });
+
+  // UC-12: checked before each trip. consent is null when the Driver has never answered.
+  app.get('/api/consents/latest', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const consent = await getLatestConsent(getPool(), req.auth.user.userId, req.query.consentType);
+      return res.json({ consent });
+    } catch (error) {
+      if (error.status === 400) return res.status(400).json({ error: error.message });
+      console.error('Reading consent failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Reading consent is temporarily unavailable.' });
+    }
   });
 
   app.post('/api/vehicle-links', async (req, res) => {

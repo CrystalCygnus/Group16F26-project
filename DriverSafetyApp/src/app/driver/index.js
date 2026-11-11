@@ -2,9 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
+import { API_BASE_URL } from '../../config';
+import { buildTripRecord } from '../../lib/tripRecord';
+import { fetchLatestConsent, saveConsent } from '../../lib/consentApi';
+import { useAuth } from '../../lib/AuthContext';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
 const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
+const CONNECTION_TIMEOUT_MS = 5000; // give up reaching the server after 5 seconds
  
 function formatTime(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -13,8 +18,8 @@ function formatTime(sec) {
 }
  
 export default function DriverHome() {
+  const { session } = useAuth(); // signed-in Driver; the token proves who they are to the server
   const [screen, setScreen] = useState('home'); // home | consent | active
-  const [consentGiven, setConsentGiven] = useState(false); // UC-12: Driver allowed data collection
   const [locationDenied, setLocationDenied] = useState(false); // phone location permission was refused
   const [records, setRecords] = useState([]);
   const [lastTrips, setLastTrips] = useState([]);
@@ -27,6 +32,11 @@ export default function DriverHome() {
   const startedAt = useRef(null);
   const posRef = useRef(null); // latest GPS position from watchPositionAsync
   const posSub = useRef(null);
+  const finishedTrip = useRef(null); // last ended trip, ready for the upload (US-12)
+  const recordsRef = useRef([]); // always the latest samples, even inside async handlers
+  useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
  
   useEffect(() => () => stopRecording(), []);
 
@@ -73,27 +83,43 @@ export default function DriverHome() {
     posRef.current = null;
   }
  
-  // UC-2 Start Trip: ask for consent first (UC-12), then start the trip.
-  function onStartTripPress() {
-    if (!consentGiven) {
+  // UC-2 Start Trip: check the Driver's saved consent first (UC-12), then start the trip.
+  // Consent is read from the server before each trip, so a Decline is asked again next time.
+  async function onStartTripPress() {
+    const latest = await fetchLatestConsent(API_BASE_URL, session?.token);
+    if (!latest.ok) {
+      Alert.alert('Trip not started', latest.message);
+      return;
+    }
+    if (latest.consentGiven !== true) {
       setScreen('consent');
       return;
     }
     startTrip();
   }
 
-  // UC-12: the Driver allows data collection, then the phone's location prompt opens.
-  function allowConsent() {
-    setConsentGiven(true);
+  // UC-12: the Driver allows data collection. The decision is saved on the server,
+  // then the phone's location prompt opens.
+  async function allowConsent() {
+    const saved = await saveConsent(API_BASE_URL, session?.token, true);
+    if (!saved.ok) {
+      Alert.alert('Consent not saved', saved.message);
+      return; // stay on the consent screen so the Driver can try again
+    }
     setScreen('home');
     startTrip(); // requests location permission before recording
   }
 
-  // UC-12: the Driver declines. No trip starts; consent is asked again next time.
-  function declineConsent() {
-    setConsentGiven(false);
+  // UC-12: the Driver declines. The decision is saved and no trip starts.
+  async function declineConsent() {
+    const saved = await saveConsent(API_BASE_URL, session?.token, false);
     setScreen('home');
-    Alert.alert('Trip not started', 'A trip can only be recorded after you allow data collection.');
+    Alert.alert(
+      'Trip not started',
+      saved.ok
+        ? 'A trip can only be recorded after you allow data collection.'
+        : `A trip can only be recorded after you allow data collection. (${saved.message})`
+    );
   }
 
   async function startTrip() {
@@ -124,9 +150,35 @@ export default function DriverHome() {
     recordTimer.current = setInterval(recordOnce, RECORD_INTERVAL_MS);
   }
  
+  // Returns true if the phone can reach the backend (internet on and server up).
+  async function canReachServer() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), CONNECTION_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   // UC-3 End Trip
-  function stopTrip() {
+  async function stopTrip() {
+    // UC-3 exception: no connection. Show an error and keep the trip running.
+    if (!(await canReachServer())) {
+      Alert.alert('No connection', 'Check your internet connection and try again.');
+      return;
+    }
     stopRecording();
+    finishedTrip.current = buildTripRecord({
+      startTime: startedAt.current,
+      endTime: new Date(), // UC-3: store the end time when End Trip is tapped
+      samples: recordsRef.current,
+    });
+    const t = finishedTrip.current;
+    console.log(`Trip ready for upload: ${t.samples.length} samples, ${t.startTime} -> ${t.endTime}`);
     setLastTrips((prev) => [
       { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: 'Completed' },
       ...prev,
