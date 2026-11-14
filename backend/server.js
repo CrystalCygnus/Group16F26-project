@@ -11,6 +11,7 @@ const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
 const { createAuthMiddleware, requireRole } = require('./auth');
 const { recordConsent, getLatestConsent } = require('./consent');
+const { startTrip } = require('./trips');
 
 const PORT = process.env.PORT || 3000;
 
@@ -114,6 +115,19 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
       if (error.status === 400) return res.status(400).json({ error: error.message });
       console.error('Reading consent failed:', safeDatabaseError(error));
       return res.status(503).json({ error: 'Reading consent is temporarily unavailable.' });
+    }
+  });
+
+  // UC-2 Start Trip (AB#85): create the trip with status InProgress and the start time,
+  // and return its ID. The Driver comes from the token, never from the request body.
+  app.post('/api/trips', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const trip = await startTrip(getPool(), req.auth.user.userId);
+      return res.status(201).json({ trip });
+    } catch (error) {
+      if ([400, 404, 409, 422].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Starting a trip failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Starting a trip is temporarily unavailable.' });
     }
   });
 

@@ -5,6 +5,7 @@ import { Accelerometer } from 'expo-sensors';
 import { API_BASE_URL } from '../../config';
 import { buildTripRecord } from '../../lib/tripRecord';
 import { fetchLatestConsent, saveConsent } from '../../lib/consentApi';
+import { createTrip } from '../../lib/tripApi';
 import { useAuth } from '../../lib/AuthContext';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
@@ -33,6 +34,7 @@ export default function DriverHome() {
   const posRef = useRef(null); // latest GPS position from watchPositionAsync
   const posSub = useRef(null);
   const finishedTrip = useRef(null); // last ended trip, ready for the upload (US-12)
+  const tripId = useRef(null); // ID of the trip created on the server when Start Trip was tapped (AB#85)
   const recordsRef = useRef([]); // always the latest samples, even inside async handlers
   useEffect(() => {
     recordsRef.current = records;
@@ -134,10 +136,18 @@ export default function DriverHome() {
       return; // trip is not started
     }
     setLocationDenied(false);
+    // AB#85: create the trip on the server (status In progress + start time) and keep its ID.
+    // If the server cannot create it, the trip does not start.
+    const created = await createTrip(API_BASE_URL, session?.token);
+    if (!created.ok) {
+      Alert.alert('Trip not started', created.message);
+      return;
+    }
+    tripId.current = created.tripId;
     setRecords([]);
     setElapsed(0);
     setGpsLost(false);
-    startedAt.current = new Date();
+    startedAt.current = created.startTime; // the server's start time, so app and database agree
     setScreen('active'); // status: In progress
     Accelerometer.setUpdateInterval(1000);
     accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
@@ -173,6 +183,7 @@ export default function DriverHome() {
     }
     stopRecording();
     finishedTrip.current = buildTripRecord({
+      tripId: tripId.current,
       startTime: startedAt.current,
       endTime: new Date(), // UC-3: store the end time when End Trip is tapped
       samples: recordsRef.current,

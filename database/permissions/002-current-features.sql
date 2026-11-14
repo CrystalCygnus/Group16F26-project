@@ -43,4 +43,9 @@ GRANT SELECT (`consent_id`, `driver_id`, `consent_type`, `consent_given`, `recor
       INSERT (`driver_id`, `consent_type`, `consent_given`)
 ON `driver_monitoring_dev`.`consentrecords` TO 'vehicle_link_app'@'localhost';
 
+-- trips.js (UC-2 Start Trip, AB#85): create an InProgress trip. trip_id uses AUTO_INCREMENT;
+-- end_time and expected_data_count stay NULL until End Trip. No SELECT/UPDATE/DELETE yet.
+GRANT INSERT (`link_id`, `start_time`, `status`)
+ON `driver_monitoring_dev`.`trips` TO 'vehicle_link_app'@'localhost';
+
 SHOW GRANTS FOR 'vehicle_link_app'@'localhost';
