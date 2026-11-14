@@ -23,6 +23,7 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
   const registerUser = registration || createRegistrationService({ getPool });
   const loginUser = login || createLoginService({ getPool });
   const requireLogin = authenticate || createAuthMiddleware({ getPool });
+  const revokeSession = logout || createLogoutService({ getPool });
   const repository = createParentInvitationRepository(getPool);
   const acceptInvitation = parentInvitationAcceptance ||
     createParentInvitationAcceptanceService({ repository });

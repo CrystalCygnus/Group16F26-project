@@ -139,6 +139,7 @@ export default function DriverHome() {
     setGpsLost(false);
     startedAt.current = new Date();
     setScreen('active'); // status: In progress
+    setTripInProgress(true); // the Log Out menu now warns instead of logging out
     Accelerometer.setUpdateInterval(1000);
     accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
     clockTimer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
@@ -172,6 +173,7 @@ export default function DriverHome() {
       return;
     }
     stopRecording();
+    setTripInProgress(false);
     finishedTrip.current = buildTripRecord({
       startTime: startedAt.current,
       endTime: new Date(), // UC-3: store the end time when End Trip is tapped
