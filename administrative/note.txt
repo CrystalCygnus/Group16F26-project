@@ -1,0 +1,2 @@
+This folder is for the diagrams and presentation work required in phase-3.
+This can be moved elsewhere but I feel it's better to have everything in one spot.

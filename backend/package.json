@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "test": "node --test vehicle-links.test.js vehicle-unlink.test.js parent-invitations.test.js parent-invitation-repository.test.js parent-invitation-email.test.js smtp-transport.test.js"
+    "test": "node --test consent.test.js vehicle-links.test.js vehicle-unlink.test.js parent-invitations.test.js parent-invitation-repository.test.js parent-invitation-email.test.js smtp-transport.test.js timezone.test.js parent-invitation-acceptance.test.js"
   },
   "keywords": [],
   "author": "",

@@ -1,28 +1,32 @@
 const express = require('express');
 const { getPool } = require('./db');
 const { createVehicleLink, unlinkVehicle } = require('./vehicle-links');
-const { createParentInvitationService, createParentInvitationWorkflow } = require('./parent-invitations');
+const { createParentInvitationService, createParentInvitationWorkflow,
+  createParentInvitationAcceptanceService } = require('./parent-invitations');
 const { createParentInvitationRepository } = require('./parent-invitation-repository');
 const { createInvitationEmailService } = require('./parent-invitation-email');
 const { createSmtpTransport } = require('./smtp-transport');
 const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostics');
 const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
-const { createAuthMiddleware } = require('./auth');
-const { createLogoutService } = require('./logout');
+const { createAuthMiddleware, requireRole } = require('./auth');
+const { recordConsent, getLatestConsent } = require('./consent');
 
 const PORT = process.env.PORT || 3000;
 
 // Log in issues session tokens and createAuthMiddleware verifies them (see /api/me), but the vehicle-link
 // and parent-invitation routes below are not behind it yet: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow, registration, login, authenticate, logout } = {}) {
+function createApp({ parentInvitationWorkflow, registration, login, authenticate,
+  resolveAuthenticatedUser = async () => null, parentInvitationAcceptance } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
   const loginUser = login || createLoginService({ getPool });
   const requireLogin = authenticate || createAuthMiddleware({ getPool });
   const revokeSession = logout || createLogoutService({ getPool });
   const repository = createParentInvitationRepository(getPool);
+  const acceptInvitation = parentInvitationAcceptance ||
+    createParentInvitationAcceptanceService({ repository });
   const invitationWorkflow = parentInvitationWorkflow || createParentInvitationWorkflow({
     repository,
     invitationService: createParentInvitationService({ repository }),
@@ -32,6 +36,21 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
   });
 
   app.use(express.json());
+
+  app.post('/api/parent-invitations/accept', async (req, res) => {
+    try {
+      // Integration boundary for future verified sessions; default is fail-closed.
+      const principal = await resolveAuthenticatedUser(req);
+      const result = await acceptInvitation(req.body || {}, principal);
+      return res.status(200).json(result);
+    } catch (error) {
+      if ([400, 401, 403, 409, 410, 422].includes(error.status)) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      console.error('Invitation acceptance failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Invitation acceptance is temporarily unavailable.' });
+    }
+  });
 
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok' });
@@ -75,13 +94,27 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
     res.json({ user: req.auth.user });
   });
 
-  app.post('/api/logout', requireLogin, async (req, res) => {
+  // UC-12: save the signed-in Driver's Allow / Decline decision.
+  app.post('/api/consents', requireLogin, requireRole('Driver'), async (req, res) => {
     try {
-      await revokeSession(req.auth.sessionId);
-      return res.status(204).end();
+      const consent = await recordConsent(getPool(), { ...req.body, driverId: req.auth.user.userId });
+      return res.status(201).json({ consent });
     } catch (error) {
-      console.error('Logout failed:', safeDatabaseError(error));
-      return res.status(503).json({ error: 'Log out is temporarily unavailable.' });
+      if ([400, 404, 422].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Saving consent failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Saving consent is temporarily unavailable.' });
+    }
+  });
+
+  // UC-12: checked before each trip. consent is null when the Driver has never answered.
+  app.get('/api/consents/latest', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const consent = await getLatestConsent(getPool(), req.auth.user.userId, req.query.consentType);
+      return res.json({ consent });
+    } catch (error) {
+      if (error.status === 400) return res.status(400).json({ error: error.message });
+      console.error('Reading consent failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Reading consent is temporarily unavailable.' });
     }
   });
 
