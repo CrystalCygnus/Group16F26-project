@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
+import { setTripInProgress } from '../../lib/tripState';
  
 const RECORD_INTERVAL_MS = 20000; // UC-1: record every 20 seconds
  
@@ -22,7 +23,11 @@ export default function DriverHome() {
   const accelSub = useRef(null);
   const startedAt = useRef(null);
  
-  useEffect(() => () => stopRecording(), []);
+  // Leaving this screen for any reason (for example the session ended) also ends the trip flag.
+  useEffect(() => () => {
+    stopRecording();
+    setTripInProgress(false);
+  }, []);
  
   async function recordOnce() {
     const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
@@ -62,6 +67,7 @@ export default function DriverHome() {
     setElapsed(0);
     startedAt.current = new Date();
     setScreen('active'); // status: In progress
+    setTripInProgress(true); // the Log Out menu now warns instead of logging out
     Accelerometer.setUpdateInterval(1000);
     accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
     clockTimer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
@@ -72,6 +78,7 @@ export default function DriverHome() {
   // UC-3 End Trip
   function stopTrip() {
     stopRecording();
+    setTripInProgress(false);
     setLastTrips((prev) => [
       { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: 'Completed' },
       ...prev,

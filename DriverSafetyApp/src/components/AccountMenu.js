@@ -4,21 +4,27 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Dialog from './Dialog';
 import { useAuth } from '../lib/AuthContext';
 import { useLogOut } from '../lib/logout';
+import { isTripInProgress } from '../lib/tripState';
 import { colors } from '../theme';
 
 // The account menu: a "•••" button in the top-right corner of every signed-in screen.
 // It is mounted once, by app/_layout.js, so it is also there on the Driver's active-trip
-// screen. Right now its only item is Log Out, which asks for confirmation first.
+// screen. Right now its only item is Log Out, which asks for confirmation first, or warns
+// instead when a trip is in progress.
 export default function AccountMenu() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const logOut = useLogOut();
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [tripWarningOpen, setTripWarningOpen] = useState(false);
 
+  // While a trip is being recorded, logging out would throw the trip away, so the person is told
+  // to end the trip first instead of being asked to confirm.
   function onLogOutPress() {
     setMenuOpen(false);
-    setConfirmOpen(true);
+    if (isTripInProgress()) setTripWarningOpen(true);
+    else setConfirmOpen(true);
   }
 
   async function onConfirm() {
@@ -68,6 +74,14 @@ export default function AccountMenu() {
           { label: 'Log Out', destructive: true, onPress: onConfirm },
         ]}
         onRequestClose={() => setConfirmOpen(false)}
+      />
+
+      <Dialog
+        visible={tripWarningOpen}
+        title="Trip in progress"
+        message="End your trip before logging out. Logging out now would lose the trip that is being recorded."
+        actions={[{ label: 'OK', onPress: () => setTripWarningOpen(false) }]}
+        onRequestClose={() => setTripWarningOpen(false)}
       />
     </>
   );
