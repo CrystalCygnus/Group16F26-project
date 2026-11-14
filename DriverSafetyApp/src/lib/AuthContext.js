@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { API_BASE_URL } from '../config';
-import { fetchCurrentUser } from './authApi';
+import { fetchCurrentUser, revokeSession } from './authApi';
 import { createSessionStore, normalizeSession } from './session';
 import { secureStorage } from './secureStorage';
 
@@ -18,6 +18,9 @@ function sameUser(a, b) {
 //         'signedIn'  session = { token, user: { userId, fullName, email, role } }
 export function AuthProvider({ children, store = defaultStore }) {
   const [state, setState] = useState({ status: 'loading', session: null });
+  // The latest state, readable from async code that started before the person logged out.
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   useEffect(() => {
     let cancelled = false;
@@ -39,6 +42,8 @@ export function AuthProvider({ children, store = defaultStore }) {
         // Only if this is still the session we checked (the person may have logged in again meanwhile).
         setState((current) => (current.session?.token === stored.token ? SIGNED_OUT : current));
       } else if (check.status === 'ok' && !sameUser(check.user, stored.user)) {
+        // Do not write a session back to the device if the person logged out while we were asking.
+        if (stateRef.current.session?.token !== stored.token) return;
         const refreshed = normalizeSession({ token: stored.token, user: check.user });
         await store.save(refreshed).catch(() => {});
         setState((current) => (current.session?.token === stored.token
@@ -62,13 +67,30 @@ export function AuthProvider({ children, store = defaultStore }) {
     setState({ status: 'signedIn', session: clean });
   }, [store]);
 
+  // Logs out: removes the token and the other saved data from the device, signs the app out
+  // (the route guards in app/_layout.js then move the person to the login screen), and only then
+  // tells the server to revoke the session. The server call is best effort and is not awaited:
+  // logging out has to work offline too, and the token is already gone from the device.
+  const signOut = useCallback(async () => {
+    const token = stateRef.current.session?.token;
+    if (!token) return;
+    try {
+      await store.clear();
+    } catch {
+      // Storage failed: still sign out of this run; the person can retry from the login screen.
+    }
+    setState(SIGNED_OUT);
+    revokeSession(token, { baseUrl: API_BASE_URL });
+  }, [store]);
+
   const value = useMemo(() => ({
     status: state.status,
     session: state.session,
     user: state.session?.user ?? null,
     role: state.session?.user?.role ?? null,
     signIn,
-  }), [state, signIn]);
+    signOut,
+  }), [state, signIn, signOut]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

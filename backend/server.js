@@ -9,17 +9,19 @@ const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostic
 const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
 const { createAuthMiddleware } = require('./auth');
+const { createLogoutService } = require('./logout');
 
 const PORT = process.env.PORT || 3000;
 
 // Log in issues session tokens and createAuthMiddleware verifies them (see /api/me), but the vehicle-link
 // and parent-invitation routes below are not behind it yet: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow, registration, login, authenticate } = {}) {
+function createApp({ parentInvitationWorkflow, registration, login, authenticate, logout } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
   const loginUser = login || createLoginService({ getPool });
   const requireLogin = authenticate || createAuthMiddleware({ getPool });
+  const revokeSession = logout || createLogoutService({ getPool });
   const repository = createParentInvitationRepository(getPool);
   const invitationWorkflow = parentInvitationWorkflow || createParentInvitationWorkflow({
     repository,
@@ -71,6 +73,16 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
   // start-up to learn the current role and to find out whether a stored token still works.
   app.get('/api/me', requireLogin, (req, res) => {
     res.json({ user: req.auth.user });
+  });
+
+  app.post('/api/logout', requireLogin, async (req, res) => {
+    try {
+      await revokeSession(req.auth.sessionId);
+      return res.status(204).end();
+    } catch (error) {
+      console.error('Logout failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Log out is temporarily unavailable.' });
+    }
   });
 
   app.post('/api/vehicle-links', async (req, res) => {

@@ -39,6 +39,7 @@ The health endpoint confirms HTTP availability only; it does not prove MySQL or 
 | `POST /api/register` | Register an account | 201 |
 | `POST /api/login` | Log in and receive a session token | 200 |
 | `GET /api/me` | The account behind the session token | 200 |
+| `POST /api/logout` | Log out: revoke the current session | 204 |
 | `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
 | `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
 | `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
@@ -168,6 +169,28 @@ deciding that the authenticated user, not a caller-supplied `driverId`, owns the
 
 Run `database/auth-permissions.sql` (manually, as an administrator, after `login-permissions.sql`) so the restricted
 account can `SELECT` the session columns the middleware reads. Until then the middleware answers `503`.
+
+## Log out
+
+```http
+POST /api/logout
+Authorization: Bearer <token>
+```
+
+`204` with no body: the session behind the token is revoked (`sessions.revoked_at` is set), so from then on that token
+gets `401` on every route that uses the auth middleware, including `GET /api/me`.
+
+| Status | Meaning |
+| --- | --- |
+| 401 | No token, or the token is malformed, unknown, expired or already revoked (same answer as `GET /api/me`). |
+| 503 | Safe database failure (no SQL, token or header in the response or log). |
+
+Only the session behind the presented token is revoked: the same account stays logged in on its other devices. The app
+signs out locally first and calls this endpoint in the background, so logging out also works offline. In that case the
+token is gone from the device but stays valid on the server until it expires (7 days) or the next successful call.
+
+Run `database/logout-permissions.sql` (manually, as an administrator, after `auth-permissions.sql`) so the restricted
+account can `UPDATE (revoked_at)` on `sessions`. Until then the endpoint answers `503`.
 
 ## Link Vehicle — AB#28
 
