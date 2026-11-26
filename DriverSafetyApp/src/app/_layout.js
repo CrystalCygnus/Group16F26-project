@@ -42,6 +42,7 @@ function RootNavigator() {
 
       <Stack.Protected guard={signedIn && role === 'Driver'} redirectTo={elsewhere}>
         <Stack.Screen name="driver/index" />
+        <Stack.Screen name="driver/trips" options={{ headerShown: true, title: 'Trip History', headerBackTitle: 'Back' }} />
       </Stack.Protected>
       <Stack.Protected guard={signedIn && role === 'Parent'} redirectTo={elsewhere}>
         <Stack.Screen name="parent/index" />

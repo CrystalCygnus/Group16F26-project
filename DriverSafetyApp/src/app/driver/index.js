@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'expo-router';
 import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { Accelerometer } from 'expo-sensors';
@@ -278,6 +279,12 @@ export default function DriverHome() {
       <Pressable style={styles.primary} onPress={onStartTripPress}>
         <Text style={styles.primaryText}>Start Trip</Text>
       </Pressable>
+      {/* UC-11: open the Driver's trip history */}
+      <Link href="/driver/trips" asChild>
+        <Pressable style={styles.secondary}>
+          <Text style={styles.secondaryText}>Trip History</Text>
+        </Pressable>
+      </Link>
       <Text style={styles.section}>Last Trips</Text>
       {lastTrips.length === 0 && <Text style={styles.detail}>No trips yet</Text>}
       {lastTrips.map((t, i) => (

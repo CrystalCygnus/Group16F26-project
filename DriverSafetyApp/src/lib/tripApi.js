@@ -18,3 +18,16 @@ export async function createTrip(baseUrl, token) {
   const { tripId, startTime } = result.body.trip;
   return { ok: true, tripId, startTime: new Date(startTime) };
 }
+
+// UC-11 View Trip History (AB#52): the signed-in Driver's completed trips, newest first.
+// Resolves to { ok: true, trips } where each trip is
+// { tripId, startTime: Date, durationSeconds, distanceKm, score (null if not scored yet) }.
+export async function fetchTripHistory(baseUrl, token) {
+  const result = await requestJson({ url: `${baseUrl}/api/trips`, token, timeoutMs: 8000 });
+  if (result.networkError) return { ok: false, message: NETWORK_FAILURE };
+  if (result.status === 401) return { ok: false, message: SIGNED_OUT };
+  if (result.status !== 200 || !Array.isArray(result.body?.trips)) {
+    return { ok: false, message: result.body?.error || 'Trip history could not be loaded. Please try again.' };
+  }
+  return { ok: true, trips: result.body.trips.map((t) => ({ ...t, startTime: new Date(t.startTime) })) };
+}
