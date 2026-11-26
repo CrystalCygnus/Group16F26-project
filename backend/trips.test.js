@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startTrip } = require('./trips');
+const { startTrip, listCompletedTrips, distanceKm } = require('./trips');
 
 // Fake pool with one connection: returns the queued results in order and records every call.
 function fakePool(results) {
@@ -52,4 +52,48 @@ test('rejects an invalid driverId before touching the database', async () => {
     await assert.rejects(startTrip(pool, id), { status: 400 });
     assert.equal(pool.calls.length, 0);
   }
+});
+
+// UC-11 View Trip History
+function fakeQueryPool(results) {
+  const calls = [];
+  return { calls, async execute(sql, params) { calls.push({ sql, params }); return [results.shift()]; } };
+}
+
+test('lists only the Driver\'s completed trips with duration, distance and score', async () => {
+  const pool = fakeQueryPool([
+    [
+      { trip_id: 12, start_time: new Date('2026-11-20T10:00:00Z'), end_time: new Date('2026-11-20T10:30:00Z'), score_value: '87.50' },
+      { trip_id: 11, start_time: new Date('2026-11-19T08:00:00Z'), end_time: new Date('2026-11-19T08:05:00Z'), score_value: null },
+    ],
+    [
+      { trip_id: 11, latitude: '43.0000000', longitude: '-80.0000000' },
+      { trip_id: 11, latitude: '43.0100000', longitude: '-80.0000000' },
+      { trip_id: 12, latitude: '43.0000000', longitude: '-80.0000000' },
+    ],
+  ]);
+  const trips = await listCompletedTrips(pool, 7);
+  assert.deepEqual(trips, [
+    { tripId: 12, startTime: '2026-11-20T10:00:00.000Z', durationSeconds: 1800, distanceKm: 0, score: 87.5 },
+    { tripId: 11, startTime: '2026-11-19T08:00:00.000Z', durationSeconds: 300, distanceKm: 1.11, score: null },
+  ]);
+  assert.match(pool.calls[0].sql, /dv\.driver_id = \?/);
+  assert.match(pool.calls[0].sql, /status = 'Completed'/);
+  assert.match(pool.calls[0].sql, /ORDER BY t\.start_time DESC/);
+  assert.deepEqual(pool.calls[0].params, [7]);
+  assert.deepEqual(pool.calls[1].params, [12, 11]);
+});
+
+test('returns an empty list without reading GPS data when there are no trips', async () => {
+  const pool = fakeQueryPool([[]]);
+  assert.deepEqual(await listCompletedTrips(pool, 7), []);
+  assert.equal(pool.calls.length, 1);
+});
+
+test('rejects an invalid driverId for trip history', async () => {
+  await assert.rejects(listCompletedTrips(fakeQueryPool([]), 0), { status: 400 });
+});
+
+test('distanceKm uses the haversine formula', () => {
+  assert.equal(Math.round(distanceKm({ lat: 0, lon: 0 }, { lat: 1, lon: 0 }) * 10) / 10, 111.2);
 });
