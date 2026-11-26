@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
 import { API_BASE_URL } from '../../config';
 import { fetchTripHistory } from '../../lib/tripApi';
 import { useAuth } from '../../lib/AuthContext';
+import PrimaryButton from '../../components/PrimaryButton';
 import { colors } from '../../theme';
 
 // UC-11 View Trip History (AB#52)
 // Flow 2-3: ask the server for the Driver's completed trips and show each one with
 // date, start time, duration, distance and trip score. Flow 6: the header's back
 // button returns the Driver to the home screen.
+// Exception: no completed trips -> "No trips recorded yet".
+// If the list cannot be loaded, the error is shown with a Retry button.
 
 function formatDuration(totalSeconds) {
   const h = Math.floor(totalSeconds / 3600);
@@ -39,19 +42,43 @@ function TripCard({ trip }) {
 export default function TripHistory() {
   const { session } = useAuth();
   const [trips, setTrips] = useState(null); // null while loading
+  const [error, setError] = useState(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    setTrips(null);
+    const result = await fetchTripHistory(API_BASE_URL, session?.token);
+    if (result.ok) setTrips(result.trips);
+    else setError(result.message);
+  }, [session?.token]);
 
   useEffect(() => {
-    let active = true;
-    fetchTripHistory(API_BASE_URL, session?.token).then((result) => {
-      if (active) setTrips(result.ok ? result.trips : []);
-    });
-    return () => { active = false; };
-  }, [session?.token]);
+    load();
+  }, [load]);
+
+  if (error) {
+    return (
+      <View style={[styles.screen, styles.center]}>
+        <Text style={styles.error}>{error}</Text>
+        <View style={styles.retry}>
+          <PrimaryButton title="Retry" onPress={load} />
+        </View>
+      </View>
+    );
+  }
 
   if (trips === null) {
     return (
       <View style={[styles.screen, styles.center]}>
         <ActivityIndicator color={colors.ink} />
+      </View>
+    );
+  }
+
+  if (trips.length === 0) {
+    return (
+      <View style={[styles.screen, styles.center]}>
+        <Text style={styles.empty}>No trips recorded yet</Text>
       </View>
     );
   }
@@ -71,6 +98,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   center: { alignItems: 'center', justifyContent: 'center', padding: 24 },
   list: { padding: 20 },
+  empty: { fontSize: 16, color: colors.muted },
+  error: { fontSize: 15, color: colors.error, textAlign: 'center', marginBottom: 8 },
+  retry: { alignSelf: 'stretch' },
   card: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: colors.ink, borderRadius: 6, padding: 14, marginBottom: 10 },
   date: { fontSize: 16, fontWeight: '600', color: colors.ink, marginBottom: 4 },
   detail: { fontSize: 13, color: colors.text, marginBottom: 2 },
