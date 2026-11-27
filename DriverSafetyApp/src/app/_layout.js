@@ -51,6 +51,9 @@ function RootNavigator() {
         </Stack.Protected>
         <Stack.Protected guard={signedIn && role === 'Parent'} redirectTo={elsewhere}>
           <Stack.Screen name="parent/index" />
+          {/* Read-only Trip History and Trip Details of the linked drivers (same screens as the Driver's). */}
+          <Stack.Screen name="parent/trips" options={{ headerShown: true, title: 'Trip History', headerBackTitle: 'Back' }} />
+          <Stack.Screen name="parent/trip/[tripId]" options={{ headerShown: true, title: 'Trip Details', headerBackTitle: 'Back' }} />
         </Stack.Protected>
         {/* Both roles: opened from the account menu. */}
         <Stack.Protected guard={signedIn} redirectTo={elsewhere}>
