@@ -1,0 +1,3 @@
+async function calculateScore(tripId) {
+    
+}
