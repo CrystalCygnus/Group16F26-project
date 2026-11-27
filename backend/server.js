@@ -10,14 +10,16 @@ const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostic
 const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
 const { createAuthMiddleware, requireRole } = require('./auth');
+const { createLogoutService } = require('./logout');
 const { recordConsent, getLatestConsent } = require('./consent');
+const { startTrip, endTrip, listCompletedTrips, getTripDetails } = require('./trips');
 
 const PORT = process.env.PORT || 3000;
 
 // Log in issues session tokens and createAuthMiddleware verifies them (see /api/me), but the vehicle-link
 // and parent-invitation routes below are not behind it yet: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow, registration, login, authenticate,
+function createApp({ parentInvitationWorkflow, registration, login, logout, authenticate,
   resolveAuthenticatedUser = async () => null, parentInvitationAcceptance } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
@@ -35,7 +37,8 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
     }),
   });
 
-  app.use(express.json());
+  // 5 MB so End Trip can send a long trip's samples (about 100 bytes per second of driving).
+  app.use(express.json({ limit: '5mb' }));
 
   app.post('/api/parent-invitations/accept', async (req, res) => {
     try {
@@ -115,6 +118,55 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
       if (error.status === 400) return res.status(400).json({ error: error.message });
       console.error('Reading consent failed:', safeDatabaseError(error));
       return res.status(503).json({ error: 'Reading consent is temporarily unavailable.' });
+    }
+  });
+
+  // UC-2 Start Trip (AB#85): create the trip with status InProgress and the start time,
+  // and return its ID. The Driver comes from the token, never from the request body.
+  app.post('/api/trips', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const trip = await startTrip(getPool(), req.auth.user.userId);
+      return res.status(201).json({ trip });
+    } catch (error) {
+      if ([400, 404, 409, 422].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Starting a trip failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Starting a trip is temporarily unavailable.' });
+    }
+  });
+
+  // UC-11 View Trip History (AB#52): the signed-in Driver's completed trips, newest first.
+  app.get('/api/trips', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const trips = await listCompletedTrips(getPool(), req.auth.user.userId);
+      return res.json({ trips });
+    } catch (error) {
+      if (error.status === 400) return res.status(400).json({ error: error.message });
+      console.error('Reading trip history failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Trip history is temporarily unavailable.' });
+    }
+  });
+
+  // UC-11 Trip Details: one of the signed-in Driver's completed trips.
+  app.get('/api/trips/:tripId', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const trip = await getTripDetails(getPool(), req.auth.user.userId, Number(req.params.tripId));
+      return res.json({ trip });
+    } catch (error) {
+      if ([400, 404].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Reading trip details failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Trip details are temporarily unavailable.' });
+    }
+  });
+
+  // UC-3 End Trip (US-11): save the trip's samples, then mark it Completed (NFR-4).
+  app.post('/api/trips/:tripId/end', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const trip = await endTrip(getPool(), req.auth.user.userId, Number(req.params.tripId), req.body?.samples);
+      return res.json({ trip });
+    } catch (error) {
+      if ([400, 404, 413].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Ending a trip failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'The trip could not be saved. Please try again.' });
     }
   });
 
