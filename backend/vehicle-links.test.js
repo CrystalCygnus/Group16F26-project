@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createVehicleLink } = require('./vehicle-links');
-const { safeDatabaseError } = require('./db-diagnostics');
+const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostics');
 
 test('diagnostics include only validated error metadata, never secret details', () => {
   const error = Object.assign(new Error('secret message'), {
@@ -14,6 +14,21 @@ test('diagnostics include only validated error metadata, never secret details', 
   assert.deepEqual(safeDatabaseError({ code: 'unexpected detail!', errno: 'secret', sqlState: 'secret' }), {
     code: null, errno: null, sqlState: null,
   });
+});
+
+test('parent invitation diagnostics expose only stage, code and safe message', () => {
+  const secret = 'raw-token-or-password';
+  const diagnostic = safeInvitationDiagnostic(Object.assign(new Error(secret), {
+    code: 'ER_COLUMNACCESS_DENIED_ERROR',
+    failureStage: 'mysql-save-or-token-rotation',
+    sqlMessage: secret,
+  }));
+  assert.deepEqual(diagnostic, {
+    stage: 'mysql-save-or-token-rotation',
+    code: 'ER_COLUMNACCESS_DENIED_ERROR',
+    message: 'Database save or retry preparation failed.',
+  });
+  assert.equal(JSON.stringify(diagnostic).includes(secret), false);
 });
 
 function fixture(results) {

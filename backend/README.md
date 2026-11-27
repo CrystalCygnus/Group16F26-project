@@ -1,102 +1,491 @@
-# Vehicle Linking Backend: MySQL Development Setup
+# Driver Safety Backend
 
-This version persists links in MySQL, but authentication and authorization are unfinished.
-Clients can still supply driverId. This is for local development only and does not complete User Story #28.
+Node.js + Express + mysql2/promise. Current features: Link Vehicle, Unlink Vehicle,
+Invite Parent with Mailtrap Email Sandbox. Authentication is not implemented:
+caller-supplied driverId is development-only, not verified identity.
 
-## 1. Configure a Dedicated Application Account (Manual Steps)
+## Docker MySQL alternative (Windows host backend)
 
-Connect as an administrator in Workbench and confirm that driver_monitoring_dev uses InnoDB for all three tables.
-Review ../database/app-user.sql and run CREATE USER separately. Its result displays a randomly generated password locally.
-Do not share the password in chat or commit it to Git. If the account already exists, stop and inspect its privileges instead of overwriting it.
-Run each GRANT separately, then verify with SHOW GRANTS. Only the required column privileges are granted.
-UPDATE(user_id) is needed for FOR UPDATE locking reads; the API does not update users.
-The application cannot read password_hash, delete data, alter tables, or grant privileges.
+For a separate MySQL 8.4 instance on 127.0.0.1:3307, follow the
+[Docker setup guide](../database/docker/README.md). Only MySQL runs in Docker;
+Express/Expo remain on Windows. The guide includes startup, local secrets, optional
+seed, Docker-specific account matching and terminal-only DB overrides without
+editing backend/.env. The localhost-account instructions below are for native
+MySQL, not the Docker gateway account. Do not run native init against Docker manually.
 
-## 2. Configure the Local Environment
+## Local Development Setup (Windows)
 
-backend/.env is ignored by .gitignore. If missing, copy .env.example to .env.
-Enter the dedicated account password as DB_PASSWORD only in your local editor. Use double quotes around passwords containing characters such as #.
-Do not use root or change DB_NAME to the old database name. You do not need to rerun schema.sql or seed.sql or clear existing records.
+### Prerequisites
 
-DB_HOST=127.0.0.1 uses local TCP; the account is restricted to localhost.
-If host matching fails, ask an administrator to check the matched account instead of broadening it to '%'.
+- Git for Windows and access to this repository.
+- Node.js with npm. Express 5 requires Node >=18; use a maintained Node version
+  meeting the checked-in lockfile dependencies. Record `node --version` and
+  `npm.cmd --version` in your test evidence. No Node version is pinned here.
+- A running local MySQL Server 8.0.46 or 8.4, with administrator access for setup.
+  Workbench is a client, not a replacement for the server Windows service.
+- MySQL Workbench for manual SQL execution and separate admin/application connections.
+- A Mailtrap Email Sandbox account/inbox with its SMTP integration credentials.
+  Use Email Sandbox, not a production sending service. Credentials are local only.
 
-## 3. Start and Test the Server
+PowerShell examples use `npm.cmd` to avoid Windows blocking npm.ps1. It invokes
+npm without changing the machine's execution policy.
 
-Run npm start from backend. Restart the server after changing .env.
-In another PowerShell window, run:
+## API overview
 
-```powershell
-Invoke-RestMethod http://localhost:3000/api/health
+| Method and route | Feature | Success |
+| --- | --- | --- |
+| `GET /api/health` | Health check | 200 |
+| `POST /api/register` | Register an account | 201 |
+| `POST /api/login` | Log in and receive a session token | 200 |
+| `GET /api/me` | The account behind the session token | 200 |
+| `POST /api/logout` | Log out: revoke the current session | 204 |
+| `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
+| `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
+| `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
+
+All database statements use parameterized queries. Transactional writers lock the Driver row first so operations for
+the same Driver use a consistent lock order.
+
+## Register
+
+```http
+POST /api/register
+Content-Type: application/json
+
+{"fullName":"Alex Driver","email":"alex@example.test","password":"at-least-8-characters","role":"Driver"}
 ```
 
-This endpoint checks only HTTP availability. An ok response does not confirm a MySQL connection.
+A Parent registers the same way with `"role":"Parent"`:
 
-First query the actual test IDs in Workbench:
+```json
+{"fullName":"Sam Parent","email":"Sam@Example.test","password":"at-least-8-characters","role":"Parent"}
+```
+
+`201` returns `{"user":{"userId":…,"fullName":…,"email":…,"role":…}}`. The password and its hash are never returned.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Missing or invalid field. The body is `{"error":…,"fields":{"email":"…"}}`, listing every problem at once. |
+| 409 | An account with this email already exists. |
+| 503 | Safe database failure (no SQL, credentials or hashes in the response or log). |
+
+Validation: full name 1–100 characters; a valid email (max 254); password 8–128 characters and not only spaces;
+role must be exactly `Driver` or `Parent` (case-sensitive, because other modules compare against those strings).
+
+Emails are trimmed and lower-cased before validation, storage and the response, the same normalisation Parent
+invitations use. A Parent who registers as `Mum@Example.com ` is therefore stored as `mum@example.com` and is found by
+an invitation sent to that address, and `MUM@example.com` counts as a duplicate of it.
+
+Passwords are hashed with Node's built-in `scrypt` (N=2^15, r=8, p=3, random 16-byte salt) and stored as
+`scrypt$N$r$p$salt$hash`. The parameters travel with each hash so they can be raised later; `password.js` also exports
+`verifyPassword` for the future login endpoint. No extra npm package is required.
+
+Duplicate emails are detected by the existing `UNIQUE KEY uq_users_email`, not by a SELECT followed by an INSERT, so two
+simultaneous requests cannot both succeed. Because the index uses the `utf8mb4_0900_ai_ci` collation, MySQL treats
+emails that differ only by case or accents as the same address.
+
+Registration's four-column INSERT grant is included in the canonical
+`database/permissions/002-current-features.sql`. Fresh Docker installs apply it
+automatically to `vehicle_link_app@%`. Existing Docker volumes must receive the
+additive grant described in `database/docker/README.md`; restarting does not replay
+initialization. `database/registration-permissions.sql` is now a notice only.
+Registration does not require password-hash SELECT or profile UPDATE privileges.
+
+## Log in
+
+```http
+POST /api/login
+Content-Type: application/json
+
+{"email":"alex@example.test","password":"the-password-from-registration"}
+```
+
+`200` returns the session token once, together with the account:
+
+```json
+{"token":"<43 characters>","expiresInSeconds":604800,"user":{"userId":1,"fullName":"Alex Driver","email":"alex@example.test","role":"Driver"}}
+```
+
+The response is sent with `Cache-Control: no-store`. The app keeps the token and later sends it as
+`Authorization: Bearer <token>`.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Email or password missing. The body is `{"error":…,"fields":{"email":"…"}}`. |
+| 401 | `Incorrect email or password.` The same answer for an unknown email, a wrong password and an account without a usable password hash. |
+| 503 | Safe database failure (no SQL, credentials, hashes or tokens in the response or log). |
+
+How it works:
+
+- The email is trimmed and lower-cased, like registration, then looked up with a parameterised query.
+- The password is checked with `verifyPassword` (scrypt, see `password.js`). When the email is unknown the API still
+  runs one scrypt verification against a decoy hash, so response time does not reveal which emails are registered.
+- A session token is 32 random bytes (base64url, 43 characters). Only its SHA-256 digest is stored in
+  `sessions.token_hash`, the same convention as parent invitations; the plaintext token exists only in this response.
+- Sessions last 7 days (`SESSION_TTL_SECONDS` in `session-token.js`). The expiry is computed by MySQL from its own
+  clock, so the Node and MySQL servers cannot disagree about time zones.
+
+Not included: there is no attempt limit yet, so a client can try passwords as fast as scrypt allows. Add rate limiting
+(per email and per address) before exposing the API beyond local development.
+
+Two manual database steps are needed before this works against the real database. Review and run them as an
+administrator, in this order:
+
+1. `database/sessions.sql` creates the `sessions` table (preflight query first).
+2. `database/login-permissions.sql` grants the restricted account `SELECT` on the five `users` columns the login query
+   reads and `INSERT (user_id, token_hash, expires_at)` on `sessions`.
+
+Until they are run, the endpoint answers `503`.
+
+## Authentication middleware and `GET /api/me`
+
+Authenticated requests send the token from log in as `Authorization: Bearer <token>`.
+
+```http
+GET /api/me
+Authorization: Bearer <token>
+```
+
+`200` returns `{"user":{"userId":…,"fullName":…,"email":…,"role":…}}` (with `Cache-Control: no-store`).
+
+| Status | Meaning |
+| --- | --- |
+| 401 | `Log in to continue.` with `WWW-Authenticate: Bearer`. The same answer for a missing header, a malformed token, an unknown token, an expired session and a revoked session. |
+| 503 | Safe database failure (the Authorization header, token and SQL are never logged). |
+
+`auth.js` exports two Express middlewares:
+
+- `createAuthMiddleware({ getPool })` hashes the presented token (SHA-256), finds an unrevoked, unexpired session with a
+  parameterised query joined to `users`, and sets `req.auth = { sessionId, user }`.
+- `requireRole('Driver')` (placed after it) answers `403` unless `req.auth.user.role` is one of the listed roles.
+
+Use them like this: `app.get('/api/driver/...', requireLogin, requireRole('Driver'), handler)`.
+
+The existing vehicle-link and parent-invitation routes are intentionally left as they are: protecting them means
+deciding that the authenticated user, not a caller-supplied `driverId`, owns the request, which changes their contract.
+
+Run `database/auth-permissions.sql` (manually, as an administrator, after `login-permissions.sql`) so the restricted
+account can `SELECT` the session columns the middleware reads. Until then the middleware answers `503`.
+
+## Log out
+
+```http
+POST /api/logout
+Authorization: Bearer <token>
+```
+
+`204` with no body: the session behind the token is revoked (`sessions.revoked_at` is set), so from then on that token
+gets `401` on every route that uses the auth middleware, including `GET /api/me`.
+
+| Status | Meaning |
+| --- | --- |
+| 401 | No token, or the token is malformed, unknown, expired or already revoked (same answer as `GET /api/me`). |
+| 503 | Safe database failure (no SQL, token or header in the response or log). |
+
+Only the session behind the presented token is revoked: the same account stays logged in on its other devices. The app
+signs out locally first and calls this endpoint in the background, so logging out also works offline. In that case the
+token is gone from the device but stays valid on the server until it expires (7 days) or the next successful call.
+
+Run `database/logout-permissions.sql` (manually, as an administrator, after `auth-permissions.sql`) so the restricted
+account can `UPDATE (revoked_at)` on `sessions`. Until then the endpoint answers `503`.
+
+## Link Vehicle — AB#28
+
+```http
+POST /api/vehicle-links
+Content-Type: application/json
+
+{"driverId":1,"vehicleId":10}
+```
+
+Use the team's merged branch once this feature branch is merged. If already cloned,
+use that checkout; do not discard local changes.
+
+### 2. Fresh database only: manual Workbench execution
+
+Connect as local administrator. First inspect:
 
 ```sql
-SELECT user_id, role FROM driver_monitoring_dev.users
-WHERE email = 'alex.driver@example.test';
-SELECT vehicle_id FROM driver_monitoring_dev.vehicles
-WHERE plate_number = 'DEMO-0028';
+SELECT VERSION(), @@lower_case_table_names, @@session.time_zone;
+SHOW DATABASES LIKE 'driver_monitoring_dev';
 ```
 
-Replace 1 and 10 below with the returned IDs. This POST inserts a real test association:
+If the database exists, STOP and use the existing-database section below.
+Enable stop-on-error in Workbench. Do not execute all SQL files recursively.
+
+| Order | File relative to repository root | Action |
+| --- | --- | --- |
+| 1 | database/init/001-core-tables.sql | Database plus users, vehicles, drivervehicles |
+| 2 | database/init/002-parent-invitations.sql | parentdriverlinks, parentinvitations |
+| 3 | database/permissions/001-create-local-app-user.sql | Run lookup alone; CREATE alone only if account absent |
+| 4 | database/permissions/002-current-features.sql | All current feature column grants, including email retry/status |
+| 5, optional | database/permissions/003-future-auth.sql | Future registration/login grants only; no auth API |
+| 6, optional | database/seeds/001-local-demo.sql | One fictional Driver, Parent and Vehicle |
+
+Inspect SHOW CREATE TABLE after each schema file. Account creation generates a
+password locally; privately save it in a credential store/local ignored .env.
+Never export its result grid. Existing accounts skip CREATE; do not reset them.
+Seed transaction statements must stop on errors; manually ROLLBACK rather than
+continuing to COMMIT. Seed is sequentially repeatable, not concurrency-safe.
+It skips existing matching data without correcting it. Accounts deliberately cannot
+log in. No links, invitations or tokens are seeded; IDs need not start at 1.
+
+Canonical details: [initialization](../database/INITIALIZATION.md),
+[permissions](../database/permissions/README.md),
+[future schema](../database/future-schema.md). Old top-level SQL entry points and
+backend/unlink-permissions.sql are notices only; do not run them instead.
+
+### Existing database: preserve data
+
+Do not run init scripts or rerun seed to repair an existing database. Follow
+[UPGRADE.md](../database/migrations/UPGRADE.md): inventory actual table names,
+columns, constraints and grants; compare with the five canonical definitions.
+A matching five-table database needs no schema migration. Do not rename tables.
+If case-sensitive names, missing tables or other drift exist, stop and prepare a
+reviewed targeted migration; do not drop/recreate, merge or disable foreign keys.
+
+As administrator inspect SHOW GRANTS, run only permissions/002-current-features.sql
+for missing current privileges, and optionally 003-future-auth.sql. If the account
+is genuinely absent, use the separate account-creation procedure. Existing passwords
+and wider grants are preserved. Reconnect backend sessions after privilege changes.
+
+### 3. Local environment and dependencies
 
 ```powershell
-$body = @{ driverId = 1; vehicleId = 10 } | ConvertTo-Json
-try {
-    $response = Invoke-WebRequest -UseBasicParsing `
-        -Uri http://localhost:3000/api/vehicle-links `
-        -Method Post -ContentType 'application/json' -Body $body
-    [int]$response.StatusCode
-    $response.Content
-} catch {
-    if ($null -ne $_.Exception.Response) {
-        [int]$_.Exception.Response.StatusCode
-        $_.ErrorDetails.Message
-    } else {
-        throw
-    }
+Set-Location .\backend
+if (-not (Test-Path -LiteralPath .env)) {
+    Copy-Item -LiteralPath .env.example -Destination .env
 }
+npm.cmd ci
 ```
 
-If no active link exists, the first request returns 201 with linkId, driverId, vehicleId, and active.
-Repeating the request returns 409; if a link already exists, the first request also returns 409.
-Do not modify or delete existing records merely to obtain 201.
-Invalid ID formats return 400; missing drivers or vehicles return 404; a role other than exactly Driver returns 422.
-Database configuration, connection, or query failures return 503. Check the service, configuration, and privileges before retrying.
-If a connection fails near COMMIT, the write outcome may be uncertain; verify records with SELECT first.
+Edit the ignored .env privately. Never overwrite an existing .env. Use these keys
+from .env.example (values below intentionally omit credentials):
 
-Verify with an administrator connection in Workbench (replace both IDs below):
+| Setting | Local value/source |
+| --- | --- |
+| PORT | 3000, or your chosen free HTTP port |
+| DB_HOST / DB_PORT | 127.0.0.1 / local MySQL port, usually 3306 |
+| DB_NAME | driver_monitoring_dev; db.js rejects other database names |
+| DB_USER | vehicle_link_app; root is rejected |
+| DB_PASSWORD | Your locally generated/supplied application password |
+| SMTP_HOST / SMTP_PORT / SMTP_SECURE | Sandbox integration values; example uses sandbox.smtp.mailtrap.io / 2525 / false |
+| SMTP_USER / SMTP_PASSWORD | Your private Mailtrap Sandbox SMTP credentials |
+| SMTP_FROM_NAME / SMTP_FROM_EMAIL | Development sender; defaults in .env.example |
+| INVITATION_ACCEPT_BASE_URL | http://localhost:3001/accept-parent-invitation (placeholder) |
+
+Quote values containing dotenv comment characters such as #. Exported process
+environment variables take precedence over .env; check local overrides privately.
+Do not paste credentials, hashes or invitation links in logs, Git or screenshots.
+npm ci uses backend/package-lock.json; do not replace it with npm install to hide
+lockfile mismatch errors. Dependency download failures require network access.
+
+### 4. Tests, connectivity and startup
+
+```powershell
+# From backend: guarded execution of the exact npm test suite, without .env reads
+node ..\database\verification\run-mock-tests.cjs
+# Normal team workflow (loads local .env on server-module import):
+npm.cmd test
+npm.cmd start
+```
+
+The guarded runner is the command used for AB#65 safe verification. It disables
+dotenv.config and blocks real mysql2 pool/connection creation and Nodemailer
+transports in test child processes. Loopback HTTP tests still run. It does not
+change the application. Neither mock tests nor health prove live DB/SMTP access.
+
+In Workbench create a NEW application connection using the same host/port as .env,
+user vehicle_link_app, and its locally held password. Run the application section
+of [read-only checks](../database/verification/001-read-only-checks.sql):
 
 ```sql
-SELECT link_id, driver_id, vehicle_id, linked_at, unlinked_at
-FROM driver_monitoring_dev.drivervehicles
-WHERE driver_id = 1 AND vehicle_id = 10;
-
-SELECT COUNT(*) AS active_count
-FROM driver_monitoring_dev.drivervehicles
-WHERE driver_id = 1 AND vehicle_id = 10 AND unlinked_at IS NULL;
+SELECT VERSION(), USER(), CURRENT_USER(), DATABASE();
+SHOW GRANTS FOR CURRENT_USER;
+SELECT user_id, role, email FROM driver_monitoring_dev.users LIMIT 0;
 ```
 
-After success, active_count should be 1. Restart Node and repeat the POST; it should still return 409,
-confirming MySQL persistence. Investigate existing duplicates rather than automatically deleting them.
+CURRENT_USER() must resolve to vehicle_link_app@localhost. The verification file
+separates restricted reads from administrator-only metadata/data inspection.
+LIMIT 0 returns no records and checks reads only. For optional Node connectivity
+verification, `node .\diagnose-db.js` reads your local .env and connects read-only;
+run it yourself only after confirming the target. It does not verify write/lock
+privileges. This command was NOT run during AB#65.
 
-## 4. Implementation and Verification Scope
+## Manual API and persistence tests
 
-db.js uses dotenv to load .env from its own directory and creates a mysql2/promise pool on demand.
-server.js handles HTTP validation and status codes; vehicle-links.js handles transactions.
-Each transaction uses one connection, locks the driver row in users first, then checks the vehicle and active links.
-Requests for the same driver acquire the lock in sequence; a later duplicate sees the committed link and returns 409.
-The ? placeholders in execute(sql, params) keep IDs separate from SQL text.
-Commit on success, roll back on errors, and finally release the connection to the pool.
+These operations WRITE test rows. Run them only in an explicitly chosen test
+instance, not against a populated development database by accident. For isolated
+clean-install acceptance, first approve a separate Windows VM with its own MySQL
+service/data directory and checkout. Keep driver_monitoring_dev inside that VM;
+never reuse the development data directory or credentials. Test 8.0.46 and 8.4
+separately. No VM/server is provisioned automatically by this repository.
 
-This duplicate-prevention strategy requires InnoDB and every writer to lock the driver first.
-The existing table has no active-link unique constraint, so direct SQL writes that bypass the API are not protected.
-No existing tables have been migrated or altered. Future write paths must follow the same locking rules
-or use a separately designed migration that adds an appropriate unique constraint.
+With backend running, open a second PowerShell terminal:
 
-Run `node --test vehicle-links.test.js` for automated tests without connecting to MySQL.
-Mock tests cover business branches, commit/rollback behavior, and HTTP health checks. Real connectivity, privileges,
-concurrent duplicate requests, and persistence after restart must be verified after configuring the local account.
+```powershell
+$base = 'http://localhost:3000'
+Invoke-RestMethod "$base/api/health"
+# Expected 200: { status: 'ok' }; HTTP availability only.
+```
+
+As administrator in Workbench query seed user/vehicle IDs using the read-only
+verification file. Copy the Driver and Vehicle IDs into prompts below; never use
+the Parent ID as driverId:
+
+```powershell
+$driverId = [int](Read-Host 'Actual seeded Driver user_id')
+$vehicleId = [int](Read-Host 'Actual seeded vehicle_id')
+$linkResult = Invoke-RestMethod -Method Post -Uri "$base/api/vehicle-links" `
+  -ContentType 'application/json' `
+  -Body (@{ driverId = $driverId; vehicleId = $vehicleId } | ConvertTo-Json)
+$linkId = $linkResult.link.linkId
+# Expected 201. Repeating this POST while active should return 409.
+
+Invoke-RestMethod -Method Delete -Uri "$base/api/vehicle-links/$linkId" `
+  -ContentType 'application/json' `
+  -Body (@{ driverId = $driverId } | ConvertTo-Json)
+# Expected 200; repeating DELETE should return 409.
+
+$parentEmail = 'pat.parent@example.test'
+Invoke-RestMethod -Method Post -Uri "$base/api/parent-invitations" `
+  -ContentType 'application/json' `
+  -Body (@{ driverId = $driverId; parentEmail = $parentEmail;
+            consentGiven = $true } | ConvertTo-Json)
+# Expected 201, delivery status sandbox-accepted when Sandbox SMTP accepts.
+```
+
+PowerShell throws on 4xx/5xx responses; inspect the HTTP status and sanitized JSON
+error. 400 means invalid input, 404 missing/not-owned record, 409 conflicting state,
+422 wrong role, 502 SMTP failure, and 503 database/configuration/uncertain status.
+Do not paste raw exception dumps with credentials into issue reports.
+
+In Workbench use the administrator section of the read-only checks and filter to
+the returned IDs. Refresh queries after each request:
+
+- Link creates one drivervehicles row with unlinked_at NULL.
+- Duplicate link returns 409 without another active row.
+- Unlink retains the same link_id and fills unlinked_at; repeated unlink leaves it
+  unchanged. Re-link after unlink may create a new association ID.
+- Invitation creates a Pending row; expiry should be roughly 24 hours after issue.
+  After SMTP acceptance sent_at is populated, while accepted_at remains NULL.
+  Acceptance API is described below; no acceptance page exists. Never display token_hash for evidence.
+- In your Mailtrap **Email Sandbox inbox**, check recipient, subject and message.
+  The email contains a live invitation link; do not copy it into test evidence.
+  Sandbox acceptance does not mean real-world delivery or Parent acceptance.
+- Repeating an already-sent Pending invitation returns 409. An unsent Pending row
+  can be retried, rotating its digest/expiry on the same ID. Controlled SMTP-failure
+  retry testing belongs in the isolated environment; do not disrupt live settings.
+
+All writers use Driver-first transaction locking. Active driver/vehicle uniqueness
+is application-enforced, not a database unique pair constraint. parentdriverlinks
+enforces unique Parent-Driver pairs for invitation acceptance.
+Invitation consent_given_at is not a complete location-consent history.
+
+### Accepting a Parent invitation (Tasks #39 / #40)
+
+`POST /api/parent-invitations/accept` takes JSON `{ "token": "<email token>" }`.
+Success is HTTP 200 with `{ invitation: { invitationId, status: "Accepted" },
+link: { parentDriverLinkId, parentId, driverId } }`. Errors retain `{ error }`:
+400 invalid/revoked token, 401 no authenticated identity, 403 wrong/invalid Parent,
+409 already accepted/already linked, 410 expired, 422 invalid Driver, 503 database failure.
+
+Authentication is not implemented in this repository. The default server therefore
+returns 401 without database access. `createApp({ resolveAuthenticatedUser })` is a
+server-side integration boundary for future authentication: it must verify the
+session/access token and return `{ userId }`, or null. Never implement it by trusting
+body IDs, unverified headers or decoded-but-unverified tokens. Email possession alone
+does not authenticate the accepting account. Tests inject a trusted identity only.
+
+The transaction locks the Driver, validates/locks the Parent and invitation, checks
+the existing relationship, conditionally marks the invitation Accepted using the
+database UTC clock, inserts the unique pair, and commits. Failure rolls everything
+back. Expiry is exclusive (`expires_at > CURRENT_TIMESTAMP`); the existing 24-hour
+issuance lifetime is unchanged. The schema has no inactive-link flag: every existing
+pair counts as linked. No migration or record rewrite is necessary.
+
+Apply the reviewed additive grants in `database/permissions/002-current-features.sql`
+through a Docker database administrator before enabling acceptance. Current application
+credentials may lack token/expiry reads, status updates and association inserts.
+Do not run initialization SQL on an existing database.
+
+PowerShell, from the repository root (explicitly targets Docker, never host port 3306):
+
+```powershell
+Set-Location backend
+npm.cmd test
+$env:DB_HOST = '127.0.0.1'
+$env:DB_PORT = '3307'
+$env:DB_NAME = 'driver_monitoring_dev'
+npm.cmd start
+```
+
+In a second terminal, verify the unauthenticated API rejects spoofed IDs:
+
+```powershell
+curl.exe -i -X POST http://127.0.0.1:3000/api/parent-invitations/accept -H "Content-Type: application/json" --data-raw '{\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"parentId\":2}'
+```
+
+Expected: 401. Successful HTTP acceptance requires the authentication integration
+above, a real token from the sandbox, and its intended registered Parent. There is
+deliberately no development identity bypass. Automated acceptance tests exercise the
+service, transaction SQL, HTTP mapping and simulated concurrent lock ordering.
+
+Run the opt-in real Docker integration check from the repository root:
+
+```powershell
+node backend/verify-parent-invitation-acceptance.js
+```
+
+This requires the running `driver-safety-db-mysql-1` container and its existing root
+secret for fixture setup/cleanup. Repository operations use the restricted app pool
+on 127.0.0.1:3307; a server UUID check confirms the Docker target before writes.
+It creates uniquely named fictional accounts, verifies commit, real concurrency,
+duplicate protection, rollback after a real MySQL constraint error, expiry and UTC,
+then deletes only its fixtures and compares existing-row snapshots. It does not call
+SMTP or expose an HTTP endpoint. Run without other writers so the preservation
+comparison is meaningful. Auto-increment counters can advance; they are not reset.
+See `database/docker/INTEGRATION-RESULTS.md` for the verified permission update.
+
+## Troubleshooting
+
+| Symptom | Check / safe action |
+| --- | --- |
+| 1045 Access denied | Correct host/port/user and private password; verify CURRENT_USER and account host with admin. Do not reset an existing password or grant to '%' as a shortcut. |
+| ECONNREFUSED / timeout | MySQL Windows service, actual TCP port and local connectivity; Workbench client installation alone does not start a server. |
+| 1142 / 1143 missing table/column permission | Admin SHOW GRANTS, run canonical 002-current-features.sql, reconnect pools. Inspect all relevant WHERE/locking columns; never grant ALL. |
+| 1146 missing table / 1049 database | Verify instance/schema and actual table-name case. Existing databases use upgrade review; fresh scripts are not repairs. |
+| 409 link or invitation conflict | Inspect current test rows. Unlink through API if appropriate; use another fictional recipient for a new invitation. Do not delete historical rows to rerun tests. |
+| Duplicate seed / unexpected role or vehicle | Seed skips matching rows and does not repair them. Inspect IDs and values. Never assume ID=1, run seed concurrently, or add global plate uniqueness without jurisdiction design. |
+| 502 email / no Sandbox message | Verify private Sandbox SMTP integration values, target inbox and consentGiven=true. Check only sanitized stage/code; an unsent Pending row can retry. |
+| 503 after SMTP acceptance | Inspect sent_at and sanitized failure stage. Delivery may be uncertain; don't claim failure means no email or retry blindly. |
+| npm.ps1 blocked | Use npm.cmd; no execution-policy change is needed. |
+| Health works, feature fails | Health has no DB/SMTP checks. Verify restricted DB reads, grants, schema and SMTP independently. |
+
+## Compatibility and test evidence
+
+SQL review targets MySQL 8.0.46 and 8.4, not MariaDB or MySQL 5.7. Random password
+creation is supported since 8.0.18; enforced CHECK constraints since 8.0.16; FOR SHARE
+needs SELECT only since 8.0.22. FOR UPDATE still needs SELECT plus an applicable
+UPDATE/DELETE/LOCK TABLES privilege; existing column UPDATE grants are retained.
+Generated STORED columns, InnoDB FKs, ENUM and utf8mb4_0900_ai_ci are used. Review
+actual generated-column collation, table-name case and time-zone behavior per instance.
+This is a documentation/static compatibility review, not an execution certificate.
+
+Official references: [CREATE USER](https://dev.mysql.com/doc/refman/8.0/en/create-user.html),
+[CHECK](https://dev.mysql.com/doc/refman/8.0/en/create-table-check-constraints.html),
+[locking reads](https://dev.mysql.com/doc/refman/8.0/en/innodb-locking-reads.html).
+
+See [AB#65 verification record and checklist](../database/verification/RESULTS.md).
+Git checks exclude .env contents: confirm it is ignored/untracked and inspect
+tracked files without printing candidate secret values. This is a scoped scan of
+the current checkout, not proof that no secret ever appeared in Git history.
+
+## UTC convention
+
+The backend uses mysql2 timezone Z and awaits MySQL session time_zone +00:00 on
+every connection checkout. Dates and ISO JSON describe UTC instants. Invitation
+expiry is 24 elapsed hours, including DST; do not use local calendar arithmetic.
+Core DATETIME fields are UTC by convention. See [UTC.md](UTC.md) for the root cause,
+regression tests, historical-data limitations and Docker verification results.
+Restart the backend after updating; existing invitation records are not repaired.

@@ -1,0 +1,2 @@
+# Linux container scripts must keep LF line endings on Windows checkouts.
+/database/docker/*.sh text eol=lf
