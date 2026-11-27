@@ -1,0 +1,6 @@
+-- SUPERSEDED by AB#64; this notice executes no SQL.
+-- Canonical procedure: database/permissions/README.md.
+-- Fresh account ONLY: database/permissions/001-create-local-app-user.sql.
+-- Existing or new account grants: database/permissions/002-current-features.sql.
+-- Optional future authentication: database/permissions/003-future-auth.sql.
+-- Existing accounts: skip account creation; never reset their passwords.

@@ -1,0 +1,6 @@
+-- SUPERSEDED in AB#63. This compatibility notice intentionally executes no SQL.
+-- Canonical replacement: database/init/002-parent-invitations.sql
+-- Original definitions remain available in Git history; do not maintain copies.
+-- Read database/INITIALIZATION.md for the complete fresh-install order.
+-- Existing databases: read database/migrations/UPGRADE.md instead.
+-- Open the replacement explicitly in Workbench; this file does not include it.

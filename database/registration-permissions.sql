@@ -1,0 +1,5 @@
+-- SUPERSEDED: use permissions/002-current-features.sql as the single grant source.
+-- This compatibility notice intentionally executes no SQL.
+-- Fresh Docker initialization applies that file to vehicle_link_app@%.
+-- Existing Docker volumes: see docker/README.md for the additive registration GRANT.
+-- No account creation, password reset or schema initialization is required.
