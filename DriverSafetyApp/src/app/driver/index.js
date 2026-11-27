@@ -6,12 +6,11 @@ import { Accelerometer } from 'expo-sensors';
 import { API_BASE_URL } from '../../config';
 import { buildTripRecord } from '../../lib/tripRecord';
 import { fetchLatestConsent, saveConsent } from '../../lib/consentApi';
-import { createTrip } from '../../lib/tripApi';
+import { createTrip, endTripOnServer } from '../../lib/tripApi';
 import { useAuth } from '../../lib/AuthContext';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
 const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
-const CONNECTION_TIMEOUT_MS = 5000; // give up reaching the server after 5 seconds
  
 function formatTime(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -27,6 +26,8 @@ export default function DriverHome() {
   const [lastTrips, setLastTrips] = useState([]);
   const [elapsed, setElapsed] = useState(0);
   const [gpsLost, setGpsLost] = useState(false);
+  const [saving, setSaving] = useState(false); // End Trip is sending the data to the server
+  const [saveError, setSaveError] = useState(null); // why the last save failed (Retry shown)
   const recordTimer = useRef(null);
   const clockTimer = useRef(null);
   const accelRef = useRef({ x: 0, y: 0, z: 0 });
@@ -148,6 +149,8 @@ export default function DriverHome() {
     setRecords([]);
     setElapsed(0);
     setGpsLost(false);
+    setSaveError(null);
+    finishedTrip.current = null;
     startedAt.current = created.startTime; // the server's start time, so app and database agree
     setScreen('active'); // status: In progress
     Accelerometer.setUpdateInterval(1000);
@@ -161,44 +164,48 @@ export default function DriverHome() {
     recordTimer.current = setInterval(recordOnce, RECORD_INTERVAL_MS);
   }
  
-  // Returns true if the phone can reach the backend (internet on and server up).
-  async function canReachServer() {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), CONNECTION_TIMEOUT_MS);
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/health`, { signal: controller.signal });
-      return res.ok;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timeout);
+  // UC-3 End Trip (US-11)
+  // 1. Stop recording and keep the end time and all samples.
+  // 2. Send them to the server. Only when the server has saved them is the trip
+  //    Completed (NFR-4); then the app shows "The trip is saved".
+  // 3. If saving fails (no internet, server down), show the error and a Retry button.
+  //    The trip stays In progress and the samples stay on the phone until it works.
+  async function endTrip() {
+    if (saving) return;
+    if (!finishedTrip.current) {
+      stopRecording();
+      finishedTrip.current = buildTripRecord({
+        tripId: tripId.current,
+        startTime: startedAt.current,
+        endTime: new Date(), // UC-3: the end time is when End Trip is tapped
+        samples: recordsRef.current,
+      });
     }
+    await saveFinishedTrip();
   }
 
-  // UC-3 End Trip
-  async function stopTrip() {
-    // UC-3 exception: no connection. Show an error and keep the trip running.
-    if (!(await canReachServer())) {
-      Alert.alert('No connection', 'Check your internet connection and try again.');
+  async function saveFinishedTrip() {
+    const t = finishedTrip.current;
+    setSaving(true);
+    setSaveError(null);
+    const saved = await endTripOnServer(API_BASE_URL, session?.token, t.tripId, t.samples);
+    setSaving(false);
+    if (!saved.ok) {
+      setSaveError(saved.message);
       return;
     }
-    stopRecording();
-    finishedTrip.current = buildTripRecord({
-      tripId: tripId.current,
-      startTime: startedAt.current,
-      endTime: new Date(), // UC-3: store the end time when End Trip is tapped
-      samples: recordsRef.current,
-    });
-    const t = finishedTrip.current;
-    console.log(`Trip ready for upload: ${t.samples.length} samples, ${t.startTime} -> ${t.endTime}`);
     setLastTrips((prev) => [
-      { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: 'Completed' },
+      { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: saved.status },
       ...prev,
     ]);
+    finishedTrip.current = null;
     setScreen('home');
-    Alert.alert('Trip ended', 'The trip is saved.');
+    Alert.alert(
+      'Trip ended',
+      saved.status === 'Completed' ? 'The trip is saved.' : 'No data was recorded, so the trip was not saved.'
+    );
   }
- 
+
   if (screen === 'consent') {
     return (
       <View style={styles.screen}>
@@ -225,6 +232,11 @@ export default function DriverHome() {
     return (
       <View style={styles.screen}>
         <Text style={styles.status}>Trip status: In progress</Text>
+        {saveError && (
+          <View style={styles.warningBox}>
+            <Text style={styles.warningText}>{saveError} The trip is not saved yet.</Text>
+          </View>
+        )}
         {gpsLost && (
           <Text style={styles.warning}>GPS signal lost. Recording will resume when the signal returns.</Text>
         )}
@@ -251,8 +263,8 @@ export default function DriverHome() {
             </Text>
           ))}
         </ScrollView>
-        <Pressable style={styles.primary} onPress={stopTrip}>
-          <Text style={styles.primaryText}>Stop Trip</Text>
+        <Pressable style={[styles.primary, saving && { opacity: 0.55 }]} onPress={endTrip} disabled={saving}>
+          <Text style={styles.primaryText}>{saving ? 'Saving…' : saveError ? 'Retry' : 'End Trip'}</Text>
         </Pressable>
       </View>
     );

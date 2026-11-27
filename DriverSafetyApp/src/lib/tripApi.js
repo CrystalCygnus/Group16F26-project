@@ -44,3 +44,22 @@ export async function fetchTripDetails(baseUrl, token, tripId) {
   const t = result.body.trip;
   return { ok: true, trip: { ...t, startTime: new Date(t.startTime), endTime: new Date(t.endTime) } };
 }
+
+// UC-3 End Trip (US-11): sends the trip's samples. The server saves them and only then
+// marks the trip Completed (NFR-4). On any failure the trip stays In progress on the
+// server, so the same call can simply be sent again (Retry).
+export async function endTripOnServer(baseUrl, token, tripId, samples) {
+  const result = await requestJson({
+    method: 'POST',
+    url: `${baseUrl}/api/trips/${encodeURIComponent(tripId)}/end`,
+    token,
+    body: { samples },
+    timeoutMs: 20000,
+  });
+  if (result.networkError) return { ok: false, message: NETWORK_FAILURE };
+  if (result.status === 401) return { ok: false, message: SIGNED_OUT };
+  if (result.status !== 200 || !result.body?.trip) {
+    return { ok: false, message: result.body?.error || 'The trip could not be saved. Please try again.' };
+  }
+  return { ok: true, status: result.body.trip.status };
+}
