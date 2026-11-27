@@ -30,8 +30,8 @@ GRANT SELECT (`user_id`, `role`, `email`),
       INSERT (`full_name`, `email`, `password_hash`, `role`), UPDATE (`user_id`)
 ON `driver_monitoring_dev`.`users` TO 'vehicle_link_app'@'localhost';
 
--- Vehicle existence check / FOR SHARE.
-GRANT SELECT (`vehicle_id`)
+-- Vehicle existence check / FOR SHARE and the Driver's vehicle picker.
+GRANT SELECT (`vehicle_id`, `plate_number`, `make`, `model`, `year`)
 ON `driver_monitoring_dev`.`vehicles` TO 'vehicle_link_app'@'localhost';
 
 -- Link, ownership/active checks, unlink and verify-vehicle-link.js.
