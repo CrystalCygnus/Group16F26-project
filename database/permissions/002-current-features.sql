@@ -13,6 +13,13 @@ ON `driver_monitoring_dev`.`tripdata` TO 'vehicle_link_app'@'localhost';
 GRANT SELECT (`trip_id`, `score_value`, `speeding_events`, `hard_acceleration_events`, `hard_braking_events`)
 ON `driver_monitoring_dev`.`drivingscores` TO 'vehicle_link_app'@'localhost';
 
+-- trips.js (UC-3 End Trip, US-11): save the trip's samples, then mark it Completed
+-- (or Cancelled when nothing was recorded). The NFR-4 triggers check the sample count.
+GRANT INSERT (`trip_id`, `latitude`, `longitude`, `speed`, `acceleration`, `recorded_at`)
+ON `driver_monitoring_dev`.`tripdata` TO 'vehicle_link_app'@'localhost';
+GRANT UPDATE (`status`, `end_time`, `expected_data_count`)
+ON `driver_monitoring_dev`.`trips` TO 'vehicle_link_app'@'localhost';
+
 SHOW GRANTS FOR 'vehicle_link_app'@'localhost';
 
 -- vehicle-links.js and parent-invitation-repository.js: driver locks and email lookup.

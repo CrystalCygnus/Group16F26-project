@@ -160,4 +160,95 @@ async function getTripDetails(pool, driverId, tripId) {
   };
 }
 
-module.exports = { startTrip, listCompletedTrips, getTripDetails, distanceKm };
+const MAX_SAMPLES = 50000; // about 14 hours at one sample per second
+const INSERT_BATCH = 500;
+
+function finiteOrNull(value) {
+  return value === null || value === undefined ? null : (Number.isFinite(value) ? value : NaN);
+}
+
+// Checks the samples the app sends and turns them into tripdata rows.
+function validateSamples(samples) {
+  if (!Array.isArray(samples)) throw apiError(400, 'samples must be an array.');
+  if (samples.length > MAX_SAMPLES) throw apiError(413, 'Too many samples for one trip.');
+  return samples.map((s, i) => {
+    const recordedAt = new Date(s?.timestamp);
+    const lat = s?.lat;
+    const lng = s?.lng;
+    const speed = finiteOrNull(s?.speed);
+    const accel = finiteOrNull(s?.accel);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90
+      || !Number.isFinite(lng) || lng < -180 || lng > 180
+      || Number.isNaN(recordedAt.getTime())
+      || Number.isNaN(speed) || (speed !== null && speed < 0) || Number.isNaN(accel)) {
+      throw apiError(400, `Sample ${i + 1} is not valid.`);
+    }
+    return [lat, lng, speed, accel, recordedAt];
+  });
+}
+
+// UC-3 End Trip (US-11): save the trip data and only then mark the trip Completed (NFR-4).
+// Everything happens in one transaction, so a failure saves nothing and the trip stays
+// InProgress; the app can then send the same data again (Retry).
+// If the trip is already Completed (the first request was saved but its answer was lost),
+// it answers success again without saving the data twice.
+// A trip with no samples cannot be Completed (the database needs at least one), so it is
+// marked Cancelled instead.
+async function endTrip(pool, driverId, tripId, samples, now = () => new Date()) {
+  if (!validDriverId(driverId)) throw apiError(400, 'driverId must be a positive integer.');
+  if (!validDriverId(tripId)) throw apiError(400, 'tripId must be a positive integer.');
+  const rows = validateSamples(samples);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [trips] = await connection.execute(
+      `SELECT t.trip_id, t.start_time, t.status, t.end_time FROM trips t
+       JOIN drivervehicles dv ON dv.link_id = t.link_id
+       WHERE t.trip_id = ? AND dv.driver_id = ? FOR UPDATE`,
+      [tripId, driverId]
+    );
+    if (!trips.length) throw apiError(404, 'Trip not found.');
+    const trip = trips[0];
+    if (trip.status === 'Completed' || trip.status === 'Cancelled') {
+      await connection.commit();
+      return { tripId, status: trip.status, endTime: new Date(trip.end_time).toISOString(), savedSamples: 0 };
+    }
+
+    const start = new Date(trip.start_time);
+    const current = now();
+    const endTime = current < start ? start : current;
+
+    if (!rows.length) {
+      await connection.execute("UPDATE trips SET status = 'Cancelled', end_time = ? WHERE trip_id = ?", [endTime, tripId]);
+      await connection.commit();
+      return { tripId, status: 'Cancelled', endTime: endTime.toISOString(), savedSamples: 0 };
+    }
+
+    for (let i = 0; i < rows.length; i += INSERT_BATCH) {
+      const batch = rows.slice(i, i + INSERT_BATCH);
+      await connection.execute(
+        `INSERT INTO tripdata (trip_id, latitude, longitude, speed, acceleration, recorded_at)
+         VALUES ${batch.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')}`,
+        batch.flatMap((r) => [tripId, ...r])
+      );
+    }
+    // The database trigger checks that exactly this many samples were saved.
+    await connection.execute(
+      "UPDATE trips SET status = 'Completed', end_time = ?, expected_data_count = ? WHERE trip_id = ?",
+      [endTime, rows.length, tripId]
+    );
+    await connection.commit();
+    return { tripId, status: 'Completed', endTime: endTime.toISOString(), savedSamples: rows.length };
+  } catch (error) {
+    try {
+      await connection.rollback();
+    } catch {
+      connection.destroy();
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+module.exports = { startTrip, endTrip, listCompletedTrips, getTripDetails, distanceKm };

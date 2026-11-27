@@ -11,7 +11,7 @@ const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
 const { createAuthMiddleware, requireRole } = require('./auth');
 const { recordConsent, getLatestConsent } = require('./consent');
-const { startTrip, listCompletedTrips, getTripDetails } = require('./trips');
+const { startTrip, endTrip, listCompletedTrips, getTripDetails } = require('./trips');
 
 const PORT = process.env.PORT || 3000;
 
@@ -35,7 +35,8 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
     }),
   });
 
-  app.use(express.json());
+  // 5 MB so End Trip can send a long trip's samples (about 100 bytes per second of driving).
+  app.use(express.json({ limit: '5mb' }));
 
   app.post('/api/parent-invitations/accept', async (req, res) => {
     try {
@@ -152,6 +153,18 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
       if ([400, 404].includes(error.status)) return res.status(error.status).json({ error: error.message });
       console.error('Reading trip details failed:', safeDatabaseError(error));
       return res.status(503).json({ error: 'Trip details are temporarily unavailable.' });
+    }
+  });
+
+  // UC-3 End Trip (US-11): save the trip's samples, then mark it Completed (NFR-4).
+  app.post('/api/trips/:tripId/end', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const trip = await endTrip(getPool(), req.auth.user.userId, Number(req.params.tripId), req.body?.samples);
+      return res.json({ trip });
+    } catch (error) {
+      if ([400, 404, 413].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Ending a trip failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'The trip could not be saved. Please try again.' });
     }
   });
 

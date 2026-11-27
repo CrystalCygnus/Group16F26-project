@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startTrip, listCompletedTrips, getTripDetails, distanceKm } = require('./trips');
+const { startTrip, endTrip, listCompletedTrips, getTripDetails, distanceKm } = require('./trips');
 
 // Fake pool with one connection: returns the queued results in order and records every call.
 function fakePool(results) {
@@ -140,4 +140,66 @@ test('rejects an invalid tripId before touching the database', async () => {
   const pool = fakeQueryPool([]);
   await assert.rejects(getTripDetails(pool, 7, NaN), { status: 400 });
   assert.equal(pool.calls.length, 0);
+});
+
+// UC-3 End Trip
+const END = new Date('2026-11-13T23:55:00.000Z');
+const sample = (n) => ({ timestamp: `2026-11-13T23:5${n}:00.000Z`, lat: 43.47, lng: -80.54, speed: 40, accel: 1.01 });
+
+test('saves the samples, then marks the trip Completed in one transaction', async () => {
+  const pool = fakePool([[{ trip_id: 11, start_time: START, status: 'InProgress', end_time: null }], {}, {}]);
+  const result = await endTrip(pool, 7, 11, [sample(1), sample(2)], () => END);
+  assert.deepEqual(result, { tripId: 11, status: 'Completed', endTime: END.toISOString(), savedSamples: 2 });
+  const sqls = pool.calls.filter((c) => c.sql).map((c) => c.sql);
+  assert.match(sqls[0], /dv\.driver_id = \? FOR UPDATE/);
+  assert.match(sqls[1], /^INSERT INTO tripdata/);
+  assert.match(sqls[2], /status = 'Completed'/);
+  const insert = pool.calls.find((c) => c.sql && c.sql.startsWith('INSERT INTO tripdata'));
+  assert.equal(insert.params.length, 12);
+  assert.deepEqual(insert.params.slice(0, 5), [11, 43.47, -80.54, 40, 1.01]);
+  const update = pool.calls.find((c) => c.sql && c.sql.startsWith('UPDATE trips'));
+  assert.deepEqual(update.params, [END, 2, 11]);
+  assert.ok(pool.calls.includes('commit'));
+});
+
+test('a trip that is already Completed answers success without saving again (Retry)', async () => {
+  const pool = fakePool([[{ trip_id: 11, start_time: START, status: 'Completed', end_time: END }]]);
+  const result = await endTrip(pool, 7, 11, [sample(1)]);
+  assert.equal(result.status, 'Completed');
+  assert.ok(!pool.calls.some((c) => c.sql && c.sql.startsWith('INSERT')));
+});
+
+test('a trip with no samples is Cancelled, not Completed', async () => {
+  const pool = fakePool([[{ trip_id: 11, start_time: START, status: 'InProgress', end_time: null }], {}]);
+  const result = await endTrip(pool, 7, 11, [], () => END);
+  assert.equal(result.status, 'Cancelled');
+  assert.match(pool.calls.find((c) => c.sql && c.sql.startsWith('UPDATE')).sql, /'Cancelled'/);
+});
+
+test('another Driver\'s trip is not found and nothing is saved', async () => {
+  const pool = fakePool([[]]);
+  await assert.rejects(endTrip(pool, 7, 99, [sample(1)]), { status: 404 });
+  assert.ok(pool.calls.includes('rollback'));
+});
+
+test('a database failure rolls everything back so the trip stays InProgress', async () => {
+  const calls = [];
+  const connection = {
+    async beginTransaction() {}, async commit() { calls.push('commit'); }, async rollback() { calls.push('rollback'); },
+    release() {}, destroy() {},
+    async execute(sql) {
+      if (sql.startsWith('UPDATE')) throw new Error('Trip data persistence is incomplete.');
+      return [sql.startsWith('SELECT') ? [{ trip_id: 11, start_time: START, status: 'InProgress', end_time: null }] : {}];
+    },
+  };
+  await assert.rejects(endTrip({ async getConnection() { return connection; } }, 7, 11, [sample(1)]));
+  assert.deepEqual(calls, ['rollback']);
+});
+
+test('rejects invalid samples before touching the database', async () => {
+  for (const bad of [null, [{ ...sample(1), lat: 200 }], [{ ...sample(1), timestamp: 'nope' }], [{ ...sample(1), speed: -1 }]]) {
+    const pool = fakePool([]);
+    await assert.rejects(endTrip(pool, 7, 11, bad), { status: 400 });
+    assert.equal(pool.calls.length, 0);
+  }
 });
