@@ -40,6 +40,8 @@ npm without changing the machine's execution policy.
 | `GET /api/me` | The account behind the session token | 200 |
 | `PATCH /api/me` | Edit profile: name, email, password | 200 |
 | `POST /api/logout` | Log out: revoke the current session | 204 |
+| `GET /api/trips` | Trip History: a Driver's completed trips, or a Parent's linked Drivers' | 200 |
+| `GET /api/trips/:tripId` | Trip Details of one completed trip (Driver, or Parent of that Driver) | 200 |
 | `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
 | `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
 | `POST /api/parent-invitations` | Invite Parent (AB#34) | 201 |
@@ -227,6 +229,36 @@ token is gone from the device but stays valid on the server until it expires (7 
 
 Run `database/logout-permissions.sql` (manually, as an administrator, after `auth-permissions.sql`) so the restricted
 account can `UPDATE (revoked_at)` on `sessions`. Until then the endpoint answers `503`.
+
+## Trip history and details for a Parent
+
+`GET /api/trips` and `GET /api/trips/:tripId` (UC-11, AB#52 and AB#53) answer both roles. Both need a session token.
+The answer depends on the account behind the token, never on a parameter: `driverId` in the query is ignored.
+
+| Role | `GET /api/trips` | `GET /api/trips/:tripId` |
+| --- | --- | --- |
+| Driver | Their own completed trips, newest first (unchanged). | One of their own completed trips. |
+| Parent | The completed trips of every Driver linked to them in `parentdriverlinks`, merged newest first. `{ "trips": [] }` when no Driver is linked. | One completed trip of a linked Driver. |
+
+For a Parent each trip is the same object a Driver gets plus `driverId` and `driverName`, so the app can show who
+drove it. The queries are the Driver ones from `trips.js` (`listCompletedTrips`, `getTripDetails`), called unchanged
+once per linked Driver; `parent-trips.js` only finds the linked Drivers (`parentdriverlinks`, joined to `users` for the
+name) and merges the lists. No GPS points are returned, only the distance and speeds already part of Trip Details.
+
+The Parent access is read only: `POST /api/trips` (Start Trip), `POST /api/trips/:tripId/end` and the consent routes
+stay Driver only and answer `403` to a Parent.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | `tripId` is not a positive integer. |
+| 401 | No token, or the token is malformed, unknown, expired or revoked. |
+| 403 | Neither a Driver nor a Parent (a role this route does not serve). |
+| 404 | Details only: no completed trip with that ID **that this account may see**. A missing trip, a trip that is not completed, and a trip of a Driver who is not linked to the Parent all answer the same `Trip not found.`, so a Parent cannot probe for other people's trips. |
+| 503 | Safe database failure (no SQL, token or hash in the response or log). |
+
+No new database permission is needed: the Parent queries read columns that `database/permissions/002-current-features.sql`
+already grants (`parentdriverlinks`, `drivervehicles`, `trips`) plus `users.full_name`, which log in already requires
+(`database/login-permissions.sql`). Access ends as soon as the `parentdriverlinks` row is removed; nothing is cached.
 
 ## Link Vehicle — AB#28
 
