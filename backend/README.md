@@ -38,6 +38,7 @@ npm without changing the machine's execution policy.
 | `POST /api/register` | Register an account | 201 |
 | `POST /api/login` | Log in and receive a session token | 200 |
 | `GET /api/me` | The account behind the session token | 200 |
+| `PATCH /api/me` | Edit profile: name, email, password | 200 |
 | `POST /api/logout` | Log out: revoke the current session | 204 |
 | `POST /api/vehicle-links` | Link Vehicle (AB#28) | 201 |
 | `DELETE /api/vehicle-links/:linkId` | Unlink Vehicle / UC-10 (AB#31) | 200 |
@@ -166,6 +167,44 @@ deciding that the authenticated user, not a caller-supplied `driverId`, owns the
 
 Run `database/auth-permissions.sql` (manually, as an administrator, after `login-permissions.sql`) so the restricted
 account can `SELECT` the session columns the middleware reads. Until then the middleware answers `503`.
+
+## Edit profile
+
+```http
+PATCH /api/me
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "fullName": "Alex D.", "email": "alex@example.com", "newPassword": "a new password", "currentPassword": "the old one" }
+```
+
+Every field is optional but at least one of `fullName`, `email` and `newPassword` is needed; only what is sent
+changes. The account is the one behind the token. `role`, `userId` and any other field in the body are ignored, so
+the role cannot be changed here.
+
+| Field | Rules |
+| --- | --- |
+| `fullName` | Same as registration: trimmed, 1-100 characters. |
+| `email` | Same as registration: trimmed and lower-cased, a practical address check. Must not belong to another account. |
+| `newPassword` | Same as registration: 8-128 characters, not only spaces. Stored as a new scrypt hash, never in clear. |
+| `currentPassword` | Required when the email or the password really changes (a value equal to the current one is not a change). Not needed for a name-only change. |
+
+`200` returns `{ "user": { "userId", "fullName", "email", "role" } }` as saved. Sending the current values is
+accepted and writes nothing.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Invalid body: `{ "error", "fields": { "<field>": "<message>" } }`, every problem at once. A missing or wrong `currentPassword` is reported on that field (`Current password is incorrect.`). |
+| 401 | No token, or the token is malformed, unknown, expired or revoked (same answer as `GET /api/me`). |
+| 409 | Another account already has that email. The `UNIQUE` index on `users.email` decides, so two accounts cannot end up with the same address even if both change at once. |
+| 503 | Safe database failure (no SQL, request data, hash or token in the response or log). |
+
+The current password is required for the email and password because a stolen session token alone must not be enough to
+take over the account. There is still no rate limiting, so repeated wrong current passwords are not slowed down. A
+password change does **not** end the account's other sessions yet; they stay valid until they expire or are logged out.
+
+Run `database/profile-permissions.sql` (manually, as an administrator, after `login-permissions.sql`) so the restricted
+account can `UPDATE (full_name, email, password_hash)` on `users`. Until then the endpoint answers `503`.
 
 ## Log out
 
