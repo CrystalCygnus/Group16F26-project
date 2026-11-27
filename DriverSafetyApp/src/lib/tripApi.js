@@ -31,3 +31,16 @@ export async function fetchTripHistory(baseUrl, token) {
   }
   return { ok: true, trips: result.body.trips.map((t) => ({ ...t, startTime: new Date(t.startTime) })) };
 }
+
+// UC-11 Trip Details: one of the signed-in Driver's completed trips.
+// Resolves to { ok: true, trip } with startTime and endTime as Dates.
+export async function fetchTripDetails(baseUrl, token, tripId) {
+  const result = await requestJson({ url: `${baseUrl}/api/trips/${encodeURIComponent(tripId)}`, token, timeoutMs: 8000 });
+  if (result.networkError) return { ok: false, message: NETWORK_FAILURE };
+  if (result.status === 401) return { ok: false, message: SIGNED_OUT };
+  if (result.status !== 200 || !result.body?.trip) {
+    return { ok: false, message: result.body?.error || 'Trip details could not be loaded. Please try again.' };
+  }
+  const t = result.body.trip;
+  return { ok: true, trip: { ...t, startTime: new Date(t.startTime), endTime: new Date(t.endTime) } };
+}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Link } from 'expo-router';
 import { API_BASE_URL } from '../../config';
 import { fetchTripHistory } from '../../lib/tripApi';
 import { useAuth } from '../../lib/AuthContext';
@@ -24,18 +25,21 @@ function formatDuration(totalSeconds) {
 
 function TripCard({ trip }) {
   const start = trip.startTime;
+  // UC-11 Flow 4: selecting a trip opens its details.
   return (
-    <View style={styles.card}>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.date}>{start.toLocaleDateString()}</Text>
-        <Text style={styles.detail}>Started {start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
-        <Text style={styles.detail}>{formatDuration(trip.durationSeconds)} · {trip.distanceKm.toFixed(1)} km</Text>
-      </View>
-      <View style={styles.scoreBox}>
-        <Text style={styles.scoreLabel}>Score</Text>
-        <Text style={styles.scoreValue}>{trip.score === null ? '--' : Math.round(trip.score)}</Text>
-      </View>
-    </View>
+    <Link href={{ pathname: '/driver/trip/[tripId]', params: { tripId: String(trip.tripId) } }} asChild>
+      <Pressable style={styles.card}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.date}>{start.toLocaleDateString()}</Text>
+          <Text style={styles.detail}>Started {start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
+          <Text style={styles.detail}>{formatDuration(trip.durationSeconds)} · {trip.distanceKm.toFixed(1)} km</Text>
+        </View>
+        <View style={styles.scoreBox}>
+          <Text style={styles.scoreLabel}>Score</Text>
+          <Text style={styles.scoreValue}>{trip.score === null ? '--' : Math.round(trip.score)}</Text>
+        </View>
+      </Pressable>
+    </Link>
   );
 }
 
