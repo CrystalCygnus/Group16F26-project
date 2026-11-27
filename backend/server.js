@@ -1,6 +1,6 @@
 const express = require('express');
 const { getPool } = require('./db');
-const { createVehicleLink, unlinkVehicle } = require('./vehicle-links');
+const { createVehicleLink, unlinkVehicle, listVehiclesForDriver } = require('./vehicle-links');
 const { createParentInvitationService, createParentInvitationWorkflow,
   createParentInvitationAcceptanceService } = require('./parent-invitations');
 const { createParentInvitationRepository } = require('./parent-invitation-repository');
@@ -195,6 +195,33 @@ function createApp({ parentInvitationWorkflow, registration, login, logout, auth
       if ([400, 404, 413].includes(error.status)) return res.status(error.status).json({ error: error.message });
       console.error('Ending a trip failed:', safeDatabaseError(error));
       return res.status(503).json({ error: 'The trip could not be saved. Please try again.' });
+    }
+  });
+
+  app.get('/api/me/vehicles', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const vehicles = await listVehiclesForDriver(getPool(), req.auth.user.userId);
+      return res.json({ vehicles });
+    } catch (error) {
+      console.error('Reading vehicles failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Vehicles are temporarily unavailable.' });
+    }
+  });
+
+  app.post('/api/me/vehicle-links', requireLogin, requireRole('Driver'), async (req, res) => {
+    const { vehicleId } = req.body || {};
+    if (!Number.isInteger(vehicleId) || vehicleId <= 0 || vehicleId > 4294967295) {
+      return res.status(400).json({ error: 'Choose a valid vehicle.' });
+    }
+    try {
+      const link = await createVehicleLink(getPool(), req.auth.user.userId, vehicleId);
+      return res.status(201).json({ link });
+    } catch (error) {
+      if ([404, 409, 422].includes(error.status)) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      console.error('Vehicle linking failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Vehicle linking is temporarily unavailable.' });
     }
   });
 

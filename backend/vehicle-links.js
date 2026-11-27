@@ -100,4 +100,20 @@ async function unlinkVehicle(pool, driverId, linkId) {
   });
 }
 
-module.exports = { createVehicleLink, unlinkVehicle, withActiveVehicleLink };
+// Include only this Driver's active associations. The newest link is the one
+// startTrip uses, even when the Driver has more than one active association.
+async function listVehiclesForDriver(pool, driverId) {
+  const [rows] = await pool.execute(
+    `SELECT v.vehicle_id AS vehicleId, v.plate_number AS plateNumber,
+            v.make, v.model, v.year, MAX(dv.link_id) AS linkId
+     FROM vehicles v
+     LEFT JOIN drivervehicles dv ON dv.vehicle_id = v.vehicle_id
+       AND dv.driver_id = ? AND dv.unlinked_at IS NULL
+     GROUP BY v.vehicle_id, v.plate_number, v.make, v.model, v.year
+     ORDER BY linkId DESC, v.vehicle_id ASC`,
+    [driverId]
+  );
+  return rows;
+}
+
+module.exports = { createVehicleLink, unlinkVehicle, withActiveVehicleLink, listVehiclesForDriver };

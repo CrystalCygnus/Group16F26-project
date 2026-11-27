@@ -9,6 +9,7 @@ import { fetchLatestConsent, saveConsent } from '../../lib/consentApi';
 import { createTrip, endTripOnServer } from '../../lib/tripApi';
 import { useAuth } from '../../lib/AuthContext';
 import { setTripInProgress } from '../../lib/tripState';
+import VehicleLinkCard from '../../components/VehicleLinkCard';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
 const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
@@ -274,15 +275,13 @@ export default function DriverHome() {
   }
  
   return (
-    <View style={styles.screen}>
+    <ScrollView style={{ flex: 1, backgroundColor: '#fff' }} contentContainerStyle={styles.homeContent}>
       <Text style={styles.hello}>Hello, Driver</Text>
       <View style={[styles.box, styles.score]}>
         <Text style={styles.boxSmall}>Driver Score</Text>
         <Text style={styles.tileValue}>--</Text>
       </View>
-      <View style={[styles.box, styles.vehicle]}>
-        <Text style={styles.boxSmall}>Vehicle: not linked</Text>
-      </View>
+      <VehicleLinkCard token={session?.token} />
       {locationDenied && (
         <View style={styles.warningBox}>
           <Text style={styles.warningText}>Location access is off. Allow it in your phone settings to start a trip.</Text>
@@ -308,18 +307,18 @@ export default function DriverHome() {
           <Text style={styles.detail}>{t.duration} · {t.status}</Text>
         </View>
       ))}
-    </View>
+    </ScrollView>
   );
 }
  
 const styles = StyleSheet.create({
+  homeContent: { paddingTop: 64, paddingHorizontal: 20, paddingBottom: 32 },
   screen: { flex: 1, backgroundColor: '#fff', paddingTop: 64, paddingHorizontal: 20, paddingBottom: 32 },
   hello: { fontSize: 24, fontWeight: '600', color: '#111', marginBottom: 16 },
   status: { fontSize: 14, color: '#2E7D32', fontWeight: '600', marginBottom: 12 },
   warning: { fontSize: 14, color: '#B91C1C', fontWeight: '600', backgroundColor: '#FEE2E2', padding: 10, borderRadius: 6, marginBottom: 12 },
   box: { backgroundColor: '#E5E7EB', borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
   score: { height: 140, marginBottom: 14 },
-  vehicle: { height: 50, alignItems: 'flex-start', paddingHorizontal: 14, marginBottom: 14 },
   map: { height: 220, marginBottom: 12 },
   row: { flexDirection: 'row', gap: 12, marginBottom: 16 },
   tile: { flex: 1, height: 80 },
@@ -338,4 +337,3 @@ const styles = StyleSheet.create({
   detail: { fontSize: 13, color: '#374151', marginBottom: 6 },
   tripRow: { borderWidth: 1, borderColor: '#111', borderRadius: 6, padding: 12, marginBottom: 8 },
 });
- 

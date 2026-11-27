@@ -1,8 +1,45 @@
 # Driver Safety Backend
 
 Node.js + Express + mysql2/promise. Current features: Link Vehicle, Unlink Vehicle,
-Invite Parent with Mailtrap Email Sandbox. Authentication is not implemented:
-caller-supplied driverId is development-only, not verified identity.
+Invite Parent with Mailtrap Email Sandbox. Login sessions protect the `/api/me`
+vehicle routes. Legacy vehicle-link and parent-invitation routes still accept a
+caller-supplied driverId for development; that ID is not verified identity.
+
+## Link Vehicle button
+
+On the Driver home screen, tap **Link Vehicle**, then tap a vehicle identified by
+its plate, year, make and model. The committed link is displayed on the home screen
+and survives reopening the app. **Start Trip** uses the newest active link.
+Vehicles must already exist in the database; this screen does not register vehicles.
+Loading failures have a **Refresh vehicles** retry, and failed link requests leave
+the picker open with the server's error message.
+
+The picker uses authenticated Driver-only routes:
+
+- `GET /api/me/vehicles`: returns `{ vehicles: [{ vehicleId, plateNumber, make,
+  model, year, linkId }] }`. `linkId` is this Driver's newest active association
+  for that vehicle, or `null`; newest associations appear first.
+- `POST /api/me/vehicle-links`: accepts `{ vehicleId }`, returns `201 { link }`.
+  The Driver ID comes from the session token. The legacy `/api/vehicle-links`
+  development route remains available for existing integrations.
+
+Existing databases need the following additive grant, run by an administrator
+against the intended database. Use the account Host matching your installation
+(`localhost` for native MySQL; `%` for this repository's Docker setup):
+
+```sql
+GRANT SELECT (`vehicle_id`, `plate_number`, `make`, `model`, `year`)
+ON `driver_monitoring_dev`.`vehicles` TO 'vehicle_link_app'@'localhost';
+```
+
+Fresh Docker installations receive this grant through
+`database/permissions/002-current-features.sql`. Existing Docker volumes need the
+grant above with `@'%'`; restarting the container does not rerun initialization.
+Do not delete the database volume. Restart the backend after updating the code.
+
+Verification: `cd backend` then `npm test`. `vehicle-picker.test.js` exercises the
+HTTP flow from no active link through linking, reloading and starting a trip,
+as well as authentication, roles, duplicate links and client network errors.
 
 ## Docker MySQL alternative (Windows host backend)
 
