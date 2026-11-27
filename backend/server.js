@@ -14,6 +14,7 @@ const { createLogoutService } = require('./logout');
 const { createProfileService } = require('./profile');
 const { recordConsent, getLatestConsent } = require('./consent');
 const { startTrip, endTrip, listCompletedTrips, getTripDetails } = require('./trips');
+const { listLinkedDriversTrips, getLinkedDriverTripDetails } = require('./parent-trips');
 
 const PORT = process.env.PORT || 3000;
 
@@ -153,9 +154,13 @@ function createApp({ parentInvitationWorkflow, registration, login, logout, auth
   });
 
   // UC-11 View Trip History (AB#52): the signed-in Driver's completed trips, newest first.
-  app.get('/api/trips', requireLogin, requireRole('Driver'), async (req, res) => {
+  // A Parent gets the same list for the Drivers linked to them (read only, parent-trips.js).
+  app.get('/api/trips', requireLogin, requireRole('Driver', 'Parent'), async (req, res) => {
     try {
-      const trips = await listCompletedTrips(getPool(), req.auth.user.userId);
+      const { userId, role } = req.auth.user;
+      const trips = role === 'Parent'
+        ? await listLinkedDriversTrips(getPool(), userId)
+        : await listCompletedTrips(getPool(), userId);
       return res.json({ trips });
     } catch (error) {
       if (error.status === 400) return res.status(400).json({ error: error.message });
@@ -164,10 +169,15 @@ function createApp({ parentInvitationWorkflow, registration, login, logout, auth
     }
   });
 
-  // UC-11 Trip Details: one of the signed-in Driver's completed trips.
-  app.get('/api/trips/:tripId', requireLogin, requireRole('Driver'), async (req, res) => {
+  // UC-11 Trip Details: one of the signed-in Driver's completed trips, or for a Parent one of the
+  // completed trips of a linked Driver.
+  app.get('/api/trips/:tripId', requireLogin, requireRole('Driver', 'Parent'), async (req, res) => {
     try {
-      const trip = await getTripDetails(getPool(), req.auth.user.userId, Number(req.params.tripId));
+      const { userId, role } = req.auth.user;
+      const tripId = Number(req.params.tripId);
+      const trip = role === 'Parent'
+        ? await getLinkedDriverTripDetails(getPool(), userId, tripId)
+        : await getTripDetails(getPool(), userId, tripId);
       return res.json({ trip });
     } catch (error) {
       if ([400, 404].includes(error.status)) return res.status(error.status).json({ error: error.message });

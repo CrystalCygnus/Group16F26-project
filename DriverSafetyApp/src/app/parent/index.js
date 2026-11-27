@@ -1,10 +1,13 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import PrimaryButton from '../../components/PrimaryButton';
 import { PARENT_EMPTY_STATE } from '../../lib/parentHome';
 import { colors } from '../../theme';
 
 // Parent home. Linked drivers will be listed here once an API exposes them;
-// until then every Parent sees the empty state.
+// until then every Parent sees the empty state. Trip History (read only) already covers all linked drivers.
 export default function ParentHome() {
+  const router = useRouter();
   return (
     <View style={styles.screen}>
       <Text accessibilityRole="header" style={styles.hello}>Hello, Parent</Text>
@@ -13,6 +16,7 @@ export default function ParentHome() {
         <Text style={styles.emptyTitle}>{PARENT_EMPTY_STATE.title}</Text>
         <Text style={styles.emptyMessage}>{PARENT_EMPTY_STATE.message}</Text>
       </View>
+      <PrimaryButton title="Trip History" onPress={() => router.push('/parent/trips')} />
     </View>
   );
 }
