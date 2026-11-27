@@ -13,4 +13,14 @@ async function fetchCurrentUser(token, { baseUrl, fetchImpl, timeoutMs = 8000 } 
   return { status: 'unavailable' };
 }
 
-module.exports = { fetchCurrentUser };
+// Tells the server to revoke the session behind this token (POST /api/logout). Never throws.
+// Resolves to true when the token is no longer usable on the server: it was revoked just now (204)
+// or was already rejected (401). False means the server could not be reached or failed, so
+// the token may still be valid there until it expires.
+async function revokeSession(token, { baseUrl, fetchImpl, timeoutMs = 8000 } = {}) {
+  const result = await requestJson({ method: 'POST', url: `${baseUrl}/api/logout`, token, fetchImpl, timeoutMs });
+  if (result.networkError) return false;
+  return result.status === 204 || result.status === 401;
+}
+
+module.exports = { fetchCurrentUser, revokeSession };

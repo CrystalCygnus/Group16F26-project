@@ -8,6 +8,7 @@ import { buildTripRecord } from '../../lib/tripRecord';
 import { fetchLatestConsent, saveConsent } from '../../lib/consentApi';
 import { createTrip, endTripOnServer } from '../../lib/tripApi';
 import { useAuth } from '../../lib/AuthContext';
+import { setTripInProgress } from '../../lib/tripState';
  
 const RECORD_INTERVAL_MS = 1000; // UC-1: record once per second
 const GPS_LOST_AFTER_MS = 5000; // no new GPS fix for 5 seconds = signal lost
@@ -153,6 +154,7 @@ export default function DriverHome() {
     finishedTrip.current = null;
     startedAt.current = created.startTime; // the server's start time, so app and database agree
     setScreen('active'); // status: In progress
+    setTripInProgress(true); // the Log Out menu now warns instead of logging out
     Accelerometer.setUpdateInterval(1000);
     accelSub.current = Accelerometer.addListener((d) => (accelRef.current = d));
     clockTimer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
@@ -194,6 +196,7 @@ export default function DriverHome() {
       setSaveError(saved.message);
       return;
     }
+    setTripInProgress(false); // saved: the Log Out menu works normally again
     setLastTrips((prev) => [
       { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: saved.status },
       ...prev,

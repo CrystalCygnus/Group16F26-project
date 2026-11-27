@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
+import { View } from 'react-native';
 import { SplashScreen, Stack } from 'expo-router';
+import AccountMenu from '../components/AccountMenu';
 import { AuthProvider, useAuth } from '../lib/AuthContext';
 import { homeRouteForRole } from '../lib/roles';
 
@@ -33,22 +35,27 @@ function RootNavigator() {
   const elsewhere = home ?? '/login'; // where someone without access to a signed-in screen goes
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Protected guard={!signedIn} redirectTo={home ?? '/'}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="login" options={{ headerShown: true, title: 'Log in' }} />
-        <Stack.Screen name="register" options={{ headerShown: true, title: 'Create account' }} />
-      </Stack.Protected>
+    <View style={{ flex: 1 }}>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Protected guard={!signedIn} redirectTo={home ?? '/'}>
+          <Stack.Screen name="index" />
+          <Stack.Screen name="login" options={{ headerShown: true, title: 'Log in' }} />
+          <Stack.Screen name="register" options={{ headerShown: true, title: 'Create account' }} />
+        </Stack.Protected>
 
-      <Stack.Protected guard={signedIn && role === 'Driver'} redirectTo={elsewhere}>
-        <Stack.Screen name="driver/index" />
-        <Stack.Screen name="driver/trips" options={{ headerShown: true, title: 'Trip History', headerBackTitle: 'Back' }} />
-        <Stack.Screen name="driver/trip/[tripId]" options={{ headerShown: true, title: 'Trip Details', headerBackTitle: 'Back' }} />
-      </Stack.Protected>
-      <Stack.Protected guard={signedIn && role === 'Parent'} redirectTo={elsewhere}>
-        <Stack.Screen name="parent/index" />
-      </Stack.Protected>
-    </Stack>
+        <Stack.Protected guard={signedIn && role === 'Driver'} redirectTo={elsewhere}>
+          <Stack.Screen name="driver/index" />
+          <Stack.Screen name="driver/trips" options={{ headerShown: true, title: 'Trip History', headerBackTitle: 'Back' }} />
+          <Stack.Screen name="driver/trip/[tripId]" options={{ headerShown: true, title: 'Trip Details', headerBackTitle: 'Back' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn && role === 'Parent'} redirectTo={elsewhere}>
+          <Stack.Screen name="parent/index" />
+        </Stack.Protected>
+      </Stack>
+
+      {/* Account menu (Log Out) on every signed-in screen, above the navigator. */}
+      {signedIn ? <AccountMenu /> : null}
+    </View>
   );
 }
 

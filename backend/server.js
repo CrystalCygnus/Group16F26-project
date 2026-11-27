@@ -10,6 +10,7 @@ const { safeDatabaseError, safeInvitationDiagnostic } = require('./db-diagnostic
 const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
 const { createAuthMiddleware, requireRole } = require('./auth');
+const { createLogoutService } = require('./logout');
 const { recordConsent, getLatestConsent } = require('./consent');
 const { startTrip, endTrip, listCompletedTrips, getTripDetails } = require('./trips');
 
@@ -18,12 +19,13 @@ const PORT = process.env.PORT || 3000;
 // Log in issues session tokens and createAuthMiddleware verifies them (see /api/me), but the vehicle-link
 // and parent-invitation routes below are not behind it yet: driverId is still supplied by the caller.
 
-function createApp({ parentInvitationWorkflow, registration, login, authenticate,
+function createApp({ parentInvitationWorkflow, registration, login, logout, authenticate,
   resolveAuthenticatedUser = async () => null, parentInvitationAcceptance } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
   const loginUser = login || createLoginService({ getPool });
   const requireLogin = authenticate || createAuthMiddleware({ getPool });
+  const revokeSession = logout || createLogoutService({ getPool });
   const repository = createParentInvitationRepository(getPool);
   const acceptInvitation = parentInvitationAcceptance ||
     createParentInvitationAcceptanceService({ repository });
