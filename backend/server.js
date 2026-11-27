@@ -11,7 +11,7 @@ const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
 const { createAuthMiddleware, requireRole } = require('./auth');
 const { recordConsent, getLatestConsent } = require('./consent');
-const { startTrip, listCompletedTrips } = require('./trips');
+const { startTrip, listCompletedTrips, getTripDetails } = require('./trips');
 
 const PORT = process.env.PORT || 3000;
 
@@ -140,6 +140,18 @@ function createApp({ parentInvitationWorkflow, registration, login, authenticate
       if (error.status === 400) return res.status(400).json({ error: error.message });
       console.error('Reading trip history failed:', safeDatabaseError(error));
       return res.status(503).json({ error: 'Trip history is temporarily unavailable.' });
+    }
+  });
+
+  // UC-11 Trip Details: one of the signed-in Driver's completed trips.
+  app.get('/api/trips/:tripId', requireLogin, requireRole('Driver'), async (req, res) => {
+    try {
+      const trip = await getTripDetails(getPool(), req.auth.user.userId, Number(req.params.tripId));
+      return res.json({ trip });
+    } catch (error) {
+      if ([400, 404].includes(error.status)) return res.status(error.status).json({ error: error.message });
+      console.error('Reading trip details failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Trip details are temporarily unavailable.' });
     }
   });
 

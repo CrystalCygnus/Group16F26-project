@@ -4,12 +4,13 @@
 -- Additive and repeatable: no account creation, password reset or privilege revoke.
 -- On errors/disconnects stop, reconnect, inspect SHOW GRANTS before retrying.
 -- trips.js (UC-11 View Trip History, AB#52): read the Driver's completed trips,
--- their GPS points (for distance) and their scores. Read only.
+-- their GPS points (for distance and speeds) and their scores. Read only.
+-- Also used by Trip Details (GET /api/trips/:tripId).
 GRANT SELECT (`trip_id`, `link_id`, `start_time`, `end_time`, `status`)
 ON `driver_monitoring_dev`.`trips` TO 'vehicle_link_app'@'localhost';
-GRANT SELECT (`data_id`, `trip_id`, `latitude`, `longitude`, `recorded_at`)
+GRANT SELECT (`data_id`, `trip_id`, `latitude`, `longitude`, `speed`, `recorded_at`)
 ON `driver_monitoring_dev`.`tripdata` TO 'vehicle_link_app'@'localhost';
-GRANT SELECT (`trip_id`, `score_value`)
+GRANT SELECT (`trip_id`, `score_value`, `speeding_events`, `hard_acceleration_events`, `hard_braking_events`)
 ON `driver_monitoring_dev`.`drivingscores` TO 'vehicle_link_app'@'localhost';
 
 SHOW GRANTS FOR 'vehicle_link_app'@'localhost';

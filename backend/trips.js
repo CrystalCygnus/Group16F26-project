@@ -112,4 +112,52 @@ function distanceKm(a, b) {
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
-module.exports = { startTrip, listCompletedTrips, distanceKm };
+// UC-11 View Trip History (Flow 4-5), Trip Details: one completed trip with its
+// start and end time, distance, average and maximum speed, score and event counts.
+// The trip is found only through the Driver's own links, so another Driver's trip
+// answers 404 just like a trip that does not exist (NFR-1).
+async function getTripDetails(pool, driverId, tripId) {
+  if (!validDriverId(driverId)) throw apiError(400, 'driverId must be a positive integer.');
+  if (!validDriverId(tripId)) throw apiError(400, 'tripId must be a positive integer.');
+  const [trips] = await pool.execute(
+    `SELECT t.trip_id, t.start_time, t.end_time, s.score_value,
+            s.speeding_events, s.hard_acceleration_events, s.hard_braking_events
+     FROM trips t
+     JOIN drivervehicles dv ON dv.link_id = t.link_id
+     LEFT JOIN drivingscores s ON s.trip_id = t.trip_id
+     WHERE t.trip_id = ? AND dv.driver_id = ? AND t.status = 'Completed'`,
+    [tripId, driverId]
+  );
+  if (!trips.length) throw apiError(404, 'Trip not found.');
+  const t = trips[0];
+
+  const [points] = await pool.execute(
+    `SELECT latitude, longitude, speed FROM tripdata
+     WHERE trip_id = ? ORDER BY recorded_at, data_id`,
+    [tripId]
+  );
+  const route = points.map((p) => ({ latitude: Number(p.latitude), longitude: Number(p.longitude) }));
+  let distance = 0;
+  for (let i = 1; i < route.length; i += 1) {
+    distance += distanceKm({ lat: route[i - 1].latitude, lon: route[i - 1].longitude },
+      { lat: route[i].latitude, lon: route[i].longitude });
+  }
+  const speeds = points.filter((p) => p.speed !== null && p.speed !== undefined).map((p) => Number(p.speed));
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const scored = t.score_value !== null && t.score_value !== undefined;
+
+  return {
+    tripId: t.trip_id,
+    startTime: new Date(t.start_time).toISOString(),
+    endTime: new Date(t.end_time).toISOString(),
+    distanceKm: Math.round(distance * 100) / 100,
+    averageSpeedKmh: speeds.length ? round1(speeds.reduce((a, b) => a + b, 0) / speeds.length) : null,
+    maxSpeedKmh: speeds.length ? round1(Math.max(...speeds)) : null,
+    score: scored ? Number(t.score_value) : null,
+    speedingEvents: scored ? t.speeding_events : null,
+    hardAccelerationEvents: scored ? t.hard_acceleration_events : null,
+    hardBrakingEvents: scored ? t.hard_braking_events : null,
+  };
+}
+
+module.exports = { startTrip, listCompletedTrips, getTripDetails, distanceKm };

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startTrip, listCompletedTrips, distanceKm } = require('./trips');
+const { startTrip, listCompletedTrips, getTripDetails, distanceKm } = require('./trips');
 
 // Fake pool with one connection: returns the queued results in order and records every call.
 function fakePool(results) {
@@ -96,4 +96,48 @@ test('rejects an invalid driverId for trip history', async () => {
 
 test('distanceKm uses the haversine formula', () => {
   assert.equal(Math.round(distanceKm({ lat: 0, lon: 0 }, { lat: 1, lon: 0 }) * 10) / 10, 111.2);
+});
+
+// UC-11 Trip Details
+test('returns one trip with distance, speeds, score and event counts', async () => {
+  const pool = fakeQueryPool([
+    [{ trip_id: 11, start_time: new Date('2026-11-19T08:00:00Z'), end_time: new Date('2026-11-19T08:05:00Z'),
+      score_value: '72.00', speeding_events: 2, hard_acceleration_events: 1, hard_braking_events: 3 }],
+    [
+      { latitude: '43.0000000', longitude: '-80.0000000', speed: '30.000' },
+      { latitude: '43.0100000', longitude: '-80.0000000', speed: '60.000' },
+      { latitude: '43.0100000', longitude: '-80.0000000', speed: null },
+    ],
+  ]);
+  const trip = await getTripDetails(pool, 7, 11);
+  assert.deepEqual(trip, {
+    tripId: 11, startTime: '2026-11-19T08:00:00.000Z', endTime: '2026-11-19T08:05:00.000Z',
+    distanceKm: 1.11, averageSpeedKmh: 45, maxSpeedKmh: 60, score: 72,
+    speedingEvents: 2, hardAccelerationEvents: 1, hardBrakingEvents: 3,
+  });
+  assert.match(pool.calls[0].sql, /dv\.driver_id = \?/);
+  assert.deepEqual(pool.calls[0].params, [11, 7]);
+});
+
+test('another Driver\'s trip or an unknown trip is not found', async () => {
+  await assert.rejects(getTripDetails(fakeQueryPool([[]]), 7, 99), { status: 404 });
+});
+
+test('a trip without a score has no score or event counts', async () => {
+  const pool = fakeQueryPool([
+    [{ trip_id: 11, start_time: new Date('2026-11-19T08:00:00Z'), end_time: new Date('2026-11-19T08:05:00Z'),
+      score_value: null, speeding_events: null, hard_acceleration_events: null, hard_braking_events: null }],
+    [],
+  ]);
+  const trip = await getTripDetails(pool, 7, 11);
+  assert.equal(trip.score, null);
+  assert.equal(trip.speedingEvents, null);
+  assert.equal(trip.averageSpeedKmh, null);
+  assert.equal(trip.distanceKm, 0);
+});
+
+test('rejects an invalid tripId before touching the database', async () => {
+  const pool = fakeQueryPool([]);
+  await assert.rejects(getTripDetails(pool, 7, NaN), { status: 400 });
+  assert.equal(pool.calls.length, 0);
 });
