@@ -1,7 +1,8 @@
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors } from '../theme';
 
-export default function FormField({ label, error, ...inputProps }) {
+// hint: optional help line under the input (replaced by the error message when there is one).
+export default function FormField({ label, error, hint, ...inputProps }) {
   return (
     <View style={styles.wrapper}>
       <Text style={styles.label}>{label}</Text>
@@ -11,7 +12,8 @@ export default function FormField({ label, error, ...inputProps }) {
         style={[styles.input, error && styles.inputError]}
         {...inputProps}
       />
-      {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+      {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>
+        : hint ? <Text style={styles.hint}>{hint}</Text> : null}
     </View>
   );
 }
@@ -25,4 +27,5 @@ const styles = StyleSheet.create({
   },
   inputError: { borderColor: colors.error },
   error: { marginTop: 6, fontSize: 13, color: colors.error },
+  hint: { marginTop: 6, fontSize: 13, color: colors.muted },
 });

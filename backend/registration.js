@@ -20,41 +20,49 @@ function normalizeEmail(value) {
   return value.trim().toLowerCase();
 }
 
+// The rules for each field, shared by registration and the profile update (profile.js) so the two
+// can never disagree. Each returns { value } for a good input or { error } with the message.
+function checkFullName(raw) {
+  const fullName = typeof raw === 'string' ? raw.trim() : '';
+  if (!fullName) return { error: 'Full name is required.' };
+  if (fullName.length > FULL_NAME_MAX) {
+    return { error: `Full name must be at most ${FULL_NAME_MAX} characters.` };
+  }
+  return { value: fullName };
+}
+
+function checkEmail(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return { error: 'Email is required.' };
+  const email = normalizeEmail(raw);
+  // Practical validation, not RFC mailbox parsing (same approach as invitations).
+  if (
+    email.length > EMAIL_MAX || /[\u0000-\u001f\u007f]/.test(email) ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    return { error: 'Enter a valid email address.' };
+  }
+  return { value: email };
+}
+
+function checkPassword(password) {
+  if (typeof password !== 'string' || !password) return { error: 'Password is required.' };
+  if (password.length < PASSWORD_MIN) return { error: `Password must be at least ${PASSWORD_MIN} characters.` };
+  if (password.length > PASSWORD_MAX) return { error: `Password must be at most ${PASSWORD_MAX} characters.` };
+  if (!password.trim()) return { error: 'Password cannot be only spaces.' };
+  return { value: password };
+}
+
 // Collects every problem so the form can show them all at once.
 function validateRegistration(input) {
   const body = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const fields = {};
 
-  const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
-  if (!fullName) fields.fullName = 'Full name is required.';
-  else if (fullName.length > FULL_NAME_MAX) {
-    fields.fullName = `Full name must be at most ${FULL_NAME_MAX} characters.`;
-  }
-
-  let email = '';
-  if (typeof body.email !== 'string' || !body.email.trim()) {
-    fields.email = 'Email is required.';
-  } else {
-    email = normalizeEmail(body.email);
-    // Practical validation, not RFC mailbox parsing (same approach as invitations).
-    if (
-      email.length > EMAIL_MAX || /[\u0000-\u001f\u007f]/.test(email) ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    ) {
-      fields.email = 'Enter a valid email address.';
-    }
-  }
-
-  const password = body.password;
-  if (typeof password !== 'string' || !password) {
-    fields.password = 'Password is required.';
-  } else if (password.length < PASSWORD_MIN) {
-    fields.password = `Password must be at least ${PASSWORD_MIN} characters.`;
-  } else if (password.length > PASSWORD_MAX) {
-    fields.password = `Password must be at most ${PASSWORD_MAX} characters.`;
-  } else if (!password.trim()) {
-    fields.password = 'Password cannot be only spaces.';
-  }
+  const fullName = checkFullName(body.fullName);
+  if (fullName.error) fields.fullName = fullName.error;
+  const email = checkEmail(body.email);
+  if (email.error) fields.email = email.error;
+  const password = checkPassword(body.password);
+  if (password.error) fields.password = password.error;
 
   const role = body.role;
   if (typeof role !== 'string' || !role) fields.role = 'Choose a role.';
@@ -63,7 +71,7 @@ function validateRegistration(input) {
   if (Object.keys(fields).length) {
     throw apiError(400, 'Please correct the highlighted fields.', { fields });
   }
-  return { fullName, email, password, role };
+  return { fullName: fullName.value, email: email.value, password: password.value, role };
 }
 
 function createRegistrationService({ getPool, hashPassword = defaultHashPassword }) {
@@ -90,4 +98,7 @@ function createRegistrationService({ getPool, hashPassword = defaultHashPassword
   };
 }
 
-module.exports = { createRegistrationService, validateRegistration, ROLES };
+module.exports = {
+  createRegistrationService, validateRegistration, ROLES, apiError,
+  normalizeEmail, checkFullName, checkEmail, checkPassword, PASSWORD_MAX,
+};

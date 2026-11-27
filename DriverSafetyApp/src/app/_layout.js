@@ -22,6 +22,7 @@ function SplashScreenController() {
 //   signed out -> Welcome, Log in, Create account
 //   Driver     -> the Driver home only
 //   Parent     -> the Parent home only
+//   either role -> also the Profile screens
 // So a successful login lands on the role's own home, opening the app with a stored
 // session skips the Welcome screen, a Driver cannot open the Parent screen (or the
 // reverse), and losing the session always ends on the login screen.
@@ -50,6 +51,11 @@ function RootNavigator() {
         </Stack.Protected>
         <Stack.Protected guard={signedIn && role === 'Parent'} redirectTo={elsewhere}>
           <Stack.Screen name="parent/index" />
+        </Stack.Protected>
+        {/* Both roles: opened from the account menu. */}
+        <Stack.Protected guard={signedIn} redirectTo={elsewhere}>
+          <Stack.Screen name="profile/index" options={{ headerShown: true, title: 'Profile' }} />
+          <Stack.Screen name="profile/edit" options={{ headerShown: true, title: 'Edit profile' }} />
         </Stack.Protected>
       </Stack>
 

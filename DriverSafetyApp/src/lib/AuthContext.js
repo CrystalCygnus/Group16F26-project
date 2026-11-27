@@ -83,6 +83,25 @@ export function AuthProvider({ children, store = defaultStore }) {
     revokeSession(token, { baseUrl: API_BASE_URL });
   }, [store]);
 
+  // Called after the person saved their profile (PATCH /api/me): keeps the same token and replaces the
+  // account details, on the device and in the app, so the new name and email show everywhere.
+  const updateUser = useCallback(async (user) => {
+    const current = stateRef.current.session;
+    if (!current) return;
+    const refreshed = normalizeSession({ token: current.token, user }); // throws on an unusable response
+    // Not after a log out that happened while the request was in flight: that would put the session back.
+    if (stateRef.current.session?.token !== current.token) return;
+    try {
+      await store.save(refreshed);
+    } catch {
+      // Storage failed: the app shows the new details for this run; the next start-up check
+      // (GET /api/me) brings the stored copy up to date.
+    }
+    setState((latest) => (latest.session?.token === current.token
+      ? { status: 'signedIn', session: refreshed }
+      : latest));
+  }, [store]);
+
   const value = useMemo(() => ({
     status: state.status,
     session: state.session,
@@ -90,7 +109,8 @@ export function AuthProvider({ children, store = defaultStore }) {
     role: state.session?.user?.role ?? null,
     signIn,
     signOut,
-  }), [state, signIn, signOut]);
+    updateUser,
+  }), [state, signIn, signOut, updateUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

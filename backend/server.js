@@ -11,6 +11,7 @@ const { createRegistrationService } = require('./registration');
 const { createLoginService } = require('./login');
 const { createAuthMiddleware, requireRole } = require('./auth');
 const { createLogoutService } = require('./logout');
+const { createProfileService } = require('./profile');
 const { recordConsent, getLatestConsent } = require('./consent');
 const { startTrip, endTrip, listCompletedTrips, getTripDetails } = require('./trips');
 
@@ -20,12 +21,13 @@ const PORT = process.env.PORT || 3000;
 // and parent-invitation routes below are not behind it yet: driverId is still supplied by the caller.
 
 function createApp({ parentInvitationWorkflow, registration, login, logout, authenticate,
-  resolveAuthenticatedUser = async () => null, parentInvitationAcceptance } = {}) {
+  resolveAuthenticatedUser = async () => null, parentInvitationAcceptance, profile } = {}) {
   const app = express();
   const registerUser = registration || createRegistrationService({ getPool });
   const loginUser = login || createLoginService({ getPool });
   const requireLogin = authenticate || createAuthMiddleware({ getPool });
   const revokeSession = logout || createLogoutService({ getPool });
+  const updateProfile = profile || createProfileService({ getPool });
   const repository = createParentInvitationRepository(getPool);
   const acceptInvitation = parentInvitationAcceptance ||
     createParentInvitationAcceptanceService({ repository });
@@ -95,6 +97,22 @@ function createApp({ parentInvitationWorkflow, registration, login, logout, auth
   // start-up to learn the current role and to find out whether a stored token still works.
   app.get('/api/me', requireLogin, (req, res) => {
     res.json({ user: req.auth.user });
+  });
+
+  // Edit profile: change the signed-in account's name, email and/or password. Which account is decided
+  // by the token, never by the body.
+  app.patch('/api/me', requireLogin, async (req, res) => {
+    try {
+      return res.json(await updateProfile(req.auth.user, req.body));
+    } catch (error) {
+      if (error.status === 400) {
+        return res.status(400).json({ error: error.message, fields: error.fields || {} });
+      }
+      if (error.status === 409) return res.status(409).json({ error: error.message });
+      // Never log the request body, SQL text or hashes: only validated error metadata.
+      console.error('Profile update failed:', safeDatabaseError(error));
+      return res.status(503).json({ error: 'Saving your profile is temporarily unavailable.' });
+    }
   });
 
   // UC-12: save the signed-in Driver's Allow / Decline decision.
