@@ -18,7 +18,7 @@ async function calculateDrivingScore(pool, tripId) {
     }
     
     // Depends on how fast samples are sampled, expected that the period is somewhat slow
-    score =- speeding_events * 1;
+    score =- speeding_events * 0.25;
     score =- hard_acceleration_events * 5;
     score =- hard_braking_events * 2;
     const calculated_date = new Date(trip.end_time).toISOString();
