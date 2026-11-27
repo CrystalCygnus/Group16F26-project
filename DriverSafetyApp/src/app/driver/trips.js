@@ -89,6 +89,7 @@ export default function TripHistory() {
 
   return (
     <FlatList
+      contentInsetAdjustmentBehavior="automatic"
       style={styles.screen}
       contentContainerStyle={styles.list}
       data={trips}

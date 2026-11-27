@@ -57,7 +57,7 @@ export default function Login() {
 
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView style={styles.flex} contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled">
         {registered && !formError ? (
           <View accessibilityRole="alert" style={styles.notice}>
             <Text style={styles.noticeText}>Account created. Log in to continue.</Text>

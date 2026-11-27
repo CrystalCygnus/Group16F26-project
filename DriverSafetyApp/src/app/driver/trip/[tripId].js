@@ -63,7 +63,7 @@ export default function TripDetails() {
   }
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
       <Text style={styles.date}>{trip.startTime.toLocaleDateString()}</Text>
       <View style={styles.scoreBox}>
         <Text style={styles.scoreLabel}>Trip Score</Text>
