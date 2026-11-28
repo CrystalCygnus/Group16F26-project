@@ -203,3 +203,30 @@ test('rejects invalid samples before touching the database', async () => {
     assert.equal(pool.calls.length, 0);
   }
 });
+
+test('rejects coerced or missing timestamps before acquiring a connection (AB#112)', async () => {
+  for (const timestamp of [null, undefined, true, false, 0, 1794613860000, [], {}, '', '   ', 'invalid']) {
+    const pool = { async getConnection() { assert.fail('Invalid input must not acquire a connection.'); } };
+    await assert.rejects(endTrip(pool, 7, 11, [{ ...sample(1), timestamp }]), { status: 400 });
+  }
+});
+
+test('rejects malformed sample entries and invalid numeric fields (AB#112)', async () => {
+  const badSamples = [null, true, 42, 'sample', [], {},
+    { ...sample(1), lat: '43.47' }, { ...sample(1), lat: -91 },
+    { ...sample(1), lng: 181 }, { ...sample(1), lng: -181 },
+    { ...sample(1), speed: '40' }, { ...sample(1), accel: '1.01' },
+    { ...sample(1), lat: NaN }, { ...sample(1), speed: Infinity },
+    { ...sample(1), accel: Infinity }];
+  for (const bad of badSamples) {
+    const pool = { async getConnection() { assert.fail('Invalid input must not acquire a connection.'); } };
+    await assert.rejects(endTrip(pool, 7, 11, [sample(1), bad]), {
+      status: 400, message: 'Sample 2 is not valid.',
+    });
+  }
+});
+
+test('rejects oversized batches before acquiring a connection (AB#112)', async () => {
+  const pool = { async getConnection() { assert.fail('Oversized input must not acquire a connection.'); } };
+  await assert.rejects(endTrip(pool, 7, 11, Array(50001).fill(sample(1))), { status: 413 });
+});

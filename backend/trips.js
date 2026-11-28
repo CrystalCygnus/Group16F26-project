@@ -172,6 +172,12 @@ function validateSamples(samples) {
   if (!Array.isArray(samples)) throw apiError(400, 'samples must be an array.');
   if (samples.length > MAX_SAMPLES) throw apiError(413, 'Too many samples for one trip.');
   return samples.map((s, i) => {
+    // Date coerces null, booleans and numbers into valid dates. The app sends
+    // timestamp strings, so reject other types before attempting to parse them.
+    if (!s || typeof s !== 'object' || Array.isArray(s)
+      || typeof s.timestamp !== 'string' || !s.timestamp.trim()) {
+      throw apiError(400, `Sample ${i + 1} is not valid.`);
+    }
     const recordedAt = new Date(s?.timestamp);
     const lat = s?.lat;
     const lng = s?.lng;
