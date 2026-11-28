@@ -203,3 +203,113 @@ test('rejects invalid samples before touching the database', async () => {
     assert.equal(pool.calls.length, 0);
   }
 });
+
+test('rejects coerced or missing timestamps before acquiring a connection (AB#112)', async () => {
+  for (const timestamp of [null, undefined, true, false, 0, 1794613860000, [], {}, '', '   ', 'invalid']) {
+    const pool = { async getConnection() { assert.fail('Invalid input must not acquire a connection.'); } };
+    await assert.rejects(endTrip(pool, 7, 11, [{ ...sample(1), timestamp }]), { status: 400 });
+  }
+});
+
+test('rejects malformed sample entries and invalid numeric fields (AB#112)', async () => {
+  const badSamples = [null, true, 42, 'sample', [], {},
+    { ...sample(1), lat: '43.47' }, { ...sample(1), lat: -91 },
+    { ...sample(1), lng: 181 }, { ...sample(1), lng: -181 },
+    { ...sample(1), speed: '40' }, { ...sample(1), accel: '1.01' },
+    { ...sample(1), lat: NaN }, { ...sample(1), speed: Infinity },
+    { ...sample(1), accel: Infinity }];
+  for (const bad of badSamples) {
+    const pool = { async getConnection() { assert.fail('Invalid input must not acquire a connection.'); } };
+    await assert.rejects(endTrip(pool, 7, 11, [sample(1), bad]), {
+      status: 400, message: 'Sample 2 is not valid.',
+    });
+  }
+});
+
+test('rejects oversized batches before acquiring a connection (AB#112)', async () => {
+  const pool = { async getConnection() { assert.fail('Oversized input must not acquire a connection.'); } };
+  await assert.rejects(endTrip(pool, 7, 11, Array(50001).fill(sample(1))), { status: 413 });
+});
+
+// A transaction fixture keeps pending writes separate from committed state.
+// This checks the service's transaction boundaries, not real MySQL durability.
+function uploadTransactionPool(failAt) {
+  const state = { status: 'InProgress', endTime: null, expectedCount: null, samples: [] };
+  const calls = [];
+  let pending;
+  let inserts = 0;
+  let injected = false;
+  function fail(stage) {
+    if (!injected && stage === failAt) {
+      injected = true;
+      throw new Error(`Injected ${stage} failure`);
+    }
+  }
+  const connection = {
+    async beginTransaction() {
+      calls.push('begin');
+      inserts = 0;
+      pending = { ...state, samples: [...state.samples] };
+    },
+    async execute(sql, params) {
+      if (sql.startsWith('SELECT')) {
+        calls.push('lock');
+        return [[{ trip_id: 11, start_time: START, status: pending.status, end_time: pending.endTime }]];
+      }
+      if (sql.startsWith('INSERT')) {
+        inserts += 1;
+        calls.push(`insert:${params.length / 6}`);
+        fail(`insert${inserts}`);
+        for (let i = 0; i < params.length; i += 6) pending.samples.push(params.slice(i, i + 6));
+        return [{ affectedRows: params.length / 6 }];
+      }
+      assert.match(sql, /UPDATE trips SET status = 'Completed'/);
+      calls.push('complete');
+      fail('update');
+      [pending.endTime, pending.expectedCount] = params;
+      pending.status = 'Completed';
+      return [{ affectedRows: 1 }];
+    },
+    async commit() {
+      calls.push('commit');
+      fail('commit');
+      Object.assign(state, pending);
+    },
+    async rollback() { calls.push('rollback'); pending = null; },
+    release() { calls.push('release'); },
+    destroy() { calls.push('destroy'); },
+  };
+  return { state, calls, async getConnection() { return connection; } };
+}
+
+test('commits all upload batches, end time and Completed together (AB#113)', async () => {
+  const pool = uploadTransactionPool();
+  const samples = Array.from({ length: 1001 }, () => sample(1));
+  const result = await endTrip(pool, 7, 11, samples, () => END);
+  assert.deepEqual(pool.calls, ['begin', 'lock', 'insert:500', 'insert:500', 'insert:1', 'complete', 'commit', 'release']);
+  assert.equal(result.savedSamples, 1001);
+  assert.equal(pool.state.samples.length, 1001);
+  assert.equal(pool.state.status, 'Completed');
+  assert.equal(pool.state.expectedCount, 1001);
+  assert.equal(pool.state.endTime, END);
+});
+
+for (const stage of ['insert1', 'insert2', 'update', 'commit']) {
+  test(`rolls back ${stage} failure and allows a clean upload retry (AB#113)`, async () => {
+    const pool = uploadTransactionPool(stage);
+    const samples = Array.from({ length: 501 }, () => sample(1));
+    await assert.rejects(endTrip(pool, 7, 11, samples, () => END), {
+      message: `Injected ${stage} failure`,
+    });
+    assert.deepEqual(pool.state, { status: 'InProgress', endTime: null, expectedCount: null, samples: [] });
+    assert.deepEqual(pool.calls.slice(-2), ['rollback', 'release']);
+    if (stage.startsWith('insert')) assert.ok(!pool.calls.includes('complete'));
+    if (stage !== 'commit') assert.ok(!pool.calls.includes('commit'));
+
+    const result = await endTrip(pool, 7, 11, samples, () => END);
+    assert.equal(result.status, 'Completed');
+    assert.equal(pool.state.samples.length, 501);
+    assert.equal(pool.state.expectedCount, 501);
+    assert.equal(pool.state.endTime, END);
+  });
+}

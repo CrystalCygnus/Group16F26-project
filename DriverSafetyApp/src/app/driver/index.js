@@ -29,6 +29,7 @@ export default function DriverHome() {
   const [elapsed, setElapsed] = useState(0);
   const [gpsLost, setGpsLost] = useState(false);
   const [saving, setSaving] = useState(false); // End Trip is sending the data to the server
+  const uploadInFlight = useRef(false); // synchronous guard before React updates the button
   const [saveError, setSaveError] = useState(null); // why the last save failed (Retry shown)
   const recordTimer = useRef(null);
   const clockTimer = useRef(null);
@@ -172,9 +173,10 @@ export default function DriverHome() {
   // 2. Send them to the server. Only when the server has saved them is the trip
   //    Completed (NFR-4); then the app shows "The trip is saved".
   // 3. If saving fails (no internet, server down), show the error and a Retry button.
-  //    The trip stays In progress and the samples stay on the phone until it works.
+  //    Samples stay in memory for Retry while this screen remains mounted.
+  //    A lost response may mean the server already saved it; reuse the same trip ID.
   async function endTrip() {
-    if (saving) return;
+    if (uploadInFlight.current) return;
     if (!finishedTrip.current) {
       stopRecording();
       finishedTrip.current = buildTripRecord({
@@ -189,25 +191,33 @@ export default function DriverHome() {
 
   async function saveFinishedTrip() {
     const t = finishedTrip.current;
+    if (!t || uploadInFlight.current) return;
+    uploadInFlight.current = true;
     setSaving(true);
     setSaveError(null);
-    const saved = await endTripOnServer(API_BASE_URL, session?.token, t.tripId, t.samples);
-    setSaving(false);
-    if (!saved.ok) {
-      setSaveError(saved.message);
-      return;
+    try {
+      const saved = await endTripOnServer(API_BASE_URL, session?.token, t.tripId, t.samples);
+      if (!saved.ok) {
+        setSaveError(saved.message);
+        return;
+      }
+      setTripInProgress(false); // saved: the Log Out menu works normally again
+      setLastTrips((prev) => [
+        { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: saved.status },
+        ...prev,
+      ]);
+      finishedTrip.current = null;
+      setScreen('home');
+      Alert.alert(
+        'Trip ended',
+        saved.status === 'Completed' ? 'The trip is saved.' : 'No data was recorded, so the trip was not saved.'
+      );
+    } catch {
+      setSaveError('The trip could not be saved. Please try again.');
+    } finally {
+      uploadInFlight.current = false;
+      setSaving(false);
     }
-    setTripInProgress(false); // saved: the Log Out menu works normally again
-    setLastTrips((prev) => [
-      { date: startedAt.current.toLocaleString(), duration: formatTime(elapsed), status: saved.status },
-      ...prev,
-    ]);
-    finishedTrip.current = null;
-    setScreen('home');
-    Alert.alert(
-      'Trip ended',
-      saved.status === 'Completed' ? 'The trip is saved.' : 'No data was recorded, so the trip was not saved.'
-    );
   }
 
   if (screen === 'consent') {
