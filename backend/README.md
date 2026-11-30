@@ -11,6 +11,15 @@ On the Driver home screen, tap **Link Vehicle**, then tap a vehicle identified b
 its plate, year, make and model. The committed link is displayed on the home screen
 and survives reopening the app. **Start Trip** uses the newest active link.
 Vehicles must already exist in the database; this screen does not register vehicles.
+For local testing when the picker is empty, open
+[`database/seeds/002-link-vehicle-demo.sql`](../database/seeds/002-link-vehicle-demo.sql)
+in MySQL Workbench and run it as an administrator on the local database used by
+the backend. It adds three fictional vehicles (`TEST-1001`, `TEST-1002`,
+`TEST-1003`); sequential reruns skip existing matching plates. Then log in with
+your registered **Driver** account, reopen **Link Vehicle** (or tap **Refresh
+vehicles** if shown), and select a test vehicle. The script creates no accounts
+or associations, so you can test linking, unlinking and linking again in the app.
+
 Loading failures have a **Refresh vehicles** retry, and failed link requests leave
 the picker open with the server's error message.
 
