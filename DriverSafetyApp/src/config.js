@@ -1,8 +1,13 @@
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
-// Set EXPO_PUBLIC_API_URL in DriverSafetyApp/.env to point at the backend (see .env.example).
-// Fallbacks: the Android emulator reaches the host machine at 10.0.2.2; iOS simulator and
-// web use localhost. A physical phone needs your computer's LAN address instead.
-const fallback = Platform.OS === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
+// In Expo Go, hostUri is the computer running Expo, e.g. "192.168.8.215:8081".
+// The backend runs on the same computer, so reuse that IP with port 3000.
+const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
 
+const fallback = expoHost
+  ? `http://${expoHost}:3000`
+  : Platform.OS === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
+
+// EXPO_PUBLIC_API_URL still wins if someone sets it.
 export const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL || fallback).replace(/\/+$/, '');
