@@ -1,6 +1,8 @@
 // UC-2 Start Trip (AB#85): when the Driver taps Start Trip, a trip row is created
 // with status InProgress and the start time, and its ID goes back to the app.
 
+const { calculateDrivingScore } = require('./trip-score');
+
 function apiError(status, message) {
   return Object.assign(new Error(message), { status });
 }
@@ -243,7 +245,7 @@ async function endTrip(pool, driverId, tripId, samples, now = () => new Date()) 
       "UPDATE trips SET status = 'Completed', end_time = ?, expected_data_count = ? WHERE trip_id = ?",
       [endTime, rows.length, tripId]
     );
-        const result = await calculateDrivingScore(connection, tripId);
+    const result = await calculateDrivingScore(connection, tripId);
     await connection.execute(
       `INSERT INTO drivingscores (trip_id, score_value, speeding_events, hard_acceleration_events, hard_braking_events)
        VALUES (?, ?, ?, ?, ?)`,

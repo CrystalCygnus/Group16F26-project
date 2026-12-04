@@ -8,9 +8,12 @@
 -- Also used by Trip Details (GET /api/trips/:tripId).
 GRANT SELECT (`trip_id`, `link_id`, `start_time`, `end_time`, `status`)
 ON `driver_monitoring_dev`.`trips` TO 'vehicle_link_app'@'localhost';
-GRANT SELECT (`data_id`, `trip_id`, `latitude`, `longitude`, `speed`, `recorded_at`)
+GRANT SELECT (`data_id`, `trip_id`, `latitude`, `longitude`, `speed`, `acceleration`, `recorded_at`)
 ON `driver_monitoring_dev`.`tripdata` TO 'vehicle_link_app'@'localhost';
 GRANT SELECT (`trip_id`, `score_value`, `speeding_events`, `hard_acceleration_events`, `hard_braking_events`)
+ON `driver_monitoring_dev`.`drivingscores` TO 'vehicle_link_app'@'localhost';
+-- Score calculation on End Trip: write one score row per completed trip.
+GRANT INSERT (`trip_id`, `score_value`, `speeding_events`, `hard_acceleration_events`, `hard_braking_events`)
 ON `driver_monitoring_dev`.`drivingscores` TO 'vehicle_link_app'@'localhost';
 
 -- trips.js (UC-3 End Trip, US-11): save the trip's samples, then mark it Completed
