@@ -243,6 +243,12 @@ async function endTrip(pool, driverId, tripId, samples, now = () => new Date()) 
       "UPDATE trips SET status = 'Completed', end_time = ?, expected_data_count = ? WHERE trip_id = ?",
       [endTime, rows.length, tripId]
     );
+        const result = await calculateDrivingScore(connection, tripId);
+    await connection.execute(
+      `INSERT INTO drivingscores (trip_id, score_value, speeding_events, hard_acceleration_events, hard_braking_events)
+       VALUES (?, ?, ?, ?, ?)`,
+      [tripId, result.score_value, result.speeding_events, result.hard_acceleration_events, result.hard_braking_events]
+    );
     await connection.commit();
     return { tripId, status: 'Completed', endTime: endTime.toISOString(), savedSamples: rows.length };
   } catch (error) {
