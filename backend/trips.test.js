@@ -147,13 +147,18 @@ const END = new Date('2026-11-13T23:55:00.000Z');
 const sample = (n) => ({ timestamp: `2026-11-13T23:5${n}:00.000Z`, lat: 43.47, lng: -80.54, speed: 40, accel: 1.01 });
 
 test('saves the samples, then marks the trip Completed in one transaction', async () => {
-  const pool = fakePool([[{ trip_id: 11, start_time: START, status: 'InProgress', end_time: null }], {}, {}]);
+  const points = [{ speed: 40, acceleration: 1.01 }, { speed: 40, acceleration: 1.01 }];
+  const pool = fakePool([[{ trip_id: 11, start_time: START, status: 'InProgress', end_time: null }], {}, {}, points, {}]);
   const result = await endTrip(pool, 7, 11, [sample(1), sample(2)], () => END);
   assert.deepEqual(result, { tripId: 11, status: 'Completed', endTime: END.toISOString(), savedSamples: 2 });
   const sqls = pool.calls.filter((c) => c.sql).map((c) => c.sql);
   assert.match(sqls[0], /dv\.driver_id = \? FOR UPDATE/);
   assert.match(sqls[1], /^INSERT INTO tripdata/);
   assert.match(sqls[2], /status = 'Completed'/);
+  assert.match(sqls[3], /SELECT speed, acceleration FROM tripdata/);
+  assert.match(sqls[4], /^INSERT INTO drivingscores/);
+  const score = pool.calls.find((c) => c.sql && c.sql.startsWith('INSERT INTO drivingscores'));
+  assert.deepEqual(score.params, [11, 100, 0, 0, 0]);
   const insert = pool.calls.find((c) => c.sql && c.sql.startsWith('INSERT INTO tripdata'));
   assert.equal(insert.params.length, 12);
   assert.deepEqual(insert.params.slice(0, 5), [11, 43.47, -80.54, 40, 1.01]);
@@ -236,7 +241,9 @@ test('rejects oversized batches before acquiring a connection (AB#112)', async (
 function uploadTransactionPool(failAt) {
   const state = { status: 'InProgress', endTime: null, expectedCount: null, samples: [] };
   const calls = [];
+  const scores = [];
   let pending;
+  let pendingScores;
   let inserts = 0;
   let injected = false;
   function fail(stage) {
@@ -250,8 +257,20 @@ function uploadTransactionPool(failAt) {
       calls.push('begin');
       inserts = 0;
       pending = { ...state, samples: [...state.samples] };
+      pendingScores = [];
     },
-    async execute(sql, params) {
+    async execute(rawSql, params) {
+      const sql = rawSql.trim();
+      // Score calculation reads the saved points, then writes one drivingscores row.
+      if (sql.startsWith('SELECT speed, acceleration FROM tripdata')) {
+        calls.push('score-read');
+        return [pending.samples.map((r) => ({ speed: r[3], acceleration: r[4] }))];
+      }
+      if (sql.startsWith('INSERT INTO drivingscores')) {
+        calls.push('score');
+        pendingScores.push(params);
+        return [{ affectedRows: 1 }];
+      }
       if (sql.startsWith('SELECT')) {
         calls.push('lock');
         return [[{ trip_id: 11, start_time: START, status: pending.status, end_time: pending.endTime }]];
@@ -274,19 +293,21 @@ function uploadTransactionPool(failAt) {
       calls.push('commit');
       fail('commit');
       Object.assign(state, pending);
+      scores.push(...pendingScores);
     },
-    async rollback() { calls.push('rollback'); pending = null; },
+    async rollback() { calls.push('rollback'); pending = null; pendingScores = null; },
     release() { calls.push('release'); },
     destroy() { calls.push('destroy'); },
   };
-  return { state, calls, async getConnection() { return connection; } };
+  return { state, calls, scores, async getConnection() { return connection; } };
 }
 
 test('commits all upload batches, end time and Completed together (AB#113)', async () => {
   const pool = uploadTransactionPool();
   const samples = Array.from({ length: 1001 }, () => sample(1));
   const result = await endTrip(pool, 7, 11, samples, () => END);
-  assert.deepEqual(pool.calls, ['begin', 'lock', 'insert:500', 'insert:500', 'insert:1', 'complete', 'commit', 'release']);
+  assert.deepEqual(pool.calls, ['begin', 'lock', 'insert:500', 'insert:500', 'insert:1', 'complete', 'score-read', 'score', 'commit', 'release']);
+  assert.deepEqual(pool.scores, [[11, 100, 0, 0, 0]]);
   assert.equal(result.savedSamples, 1001);
   assert.equal(pool.state.samples.length, 1001);
   assert.equal(pool.state.status, 'Completed');
@@ -311,5 +332,6 @@ for (const stage of ['insert1', 'insert2', 'update', 'commit']) {
     assert.equal(pool.state.samples.length, 501);
     assert.equal(pool.state.expectedCount, 501);
     assert.equal(pool.state.endTime, END);
+    assert.equal(pool.scores.length, 1);
   });
 }
